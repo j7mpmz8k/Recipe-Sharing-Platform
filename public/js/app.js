@@ -295,3 +295,153 @@ function fallbackCopy(text, onSuccess) {
     }
     document.body.removeChild(textarea);
 }
+
+// -----------------------------------------------------------------
+// 6. Recipe Photo Upload Preview, Validation & Gallery Lightbox
+// -----------------------------------------------------------------
+document.addEventListener("DOMContentLoaded", () => {
+    const photoInput = document.querySelector("[data-photo-input]");
+    const previewGrid = document.getElementById("photoPreviewGrid");
+    const feedbackEl = document.getElementById("photoUploadFeedback");
+    let previewObjectUrls = [];
+
+    function clearPreviewUrls() {
+        previewObjectUrls.forEach((url) => URL.revokeObjectURL(url));
+        previewObjectUrls = [];
+    }
+
+    function getRemainingExistingCount() {
+        if (!photoInput) return 0;
+        const totalExisting = parseInt(photoInput.dataset.existingCount || "0", 10) || 0;
+        const removedCount = document.querySelectorAll("[data-remove-photo-toggle]:checked").length;
+        return Math.max(0, totalExisting - removedCount);
+    }
+
+    function renderPhotoPreviews() {
+        if (!photoInput || !previewGrid) return;
+        clearPreviewUrls();
+        previewGrid.innerHTML = "";
+
+        const files = Array.from(photoInput.files || []);
+        const maxFiles = parseInt(photoInput.dataset.maxFiles || "5", 10) || 5;
+        const maxBytes = 10 * 1024 * 1024;
+        const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+        const remainingExisting = getRemainingExistingCount();
+        const availableSlots = Math.max(0, maxFiles - remainingExisting);
+
+        const warnings = [];
+        if (files.length > availableSlots) {
+            warnings.push(`You selected ${files.length} photo(s), but only ${availableSlots} slot(s) remain (max ${maxFiles} per recipe).`);
+        }
+
+        files.forEach((file) => {
+            if (!allowedTypes.has(file.type)) {
+                warnings.push(`"${file.name}" is not a supported image type (JPEG, PNG, WebP, or GIF).`);
+            } else if (file.size > maxBytes) {
+                warnings.push(`"${file.name}" exceeds the 10 MB limit.`);
+            }
+
+            const item = document.createElement("div");
+            item.className = "photo-preview-item";
+
+            if (allowedTypes.has(file.type)) {
+                const url = URL.createObjectURL(file);
+                previewObjectUrls.push(url);
+                const img = document.createElement("img");
+                img.src = url;
+                img.alt = file.name;
+                item.appendChild(img);
+            }
+
+            const meta = document.createElement("div");
+            meta.className = "photo-preview-meta";
+            const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+            meta.textContent = `${file.name} (${sizeMb} MB)`;
+            item.appendChild(meta);
+
+            previewGrid.appendChild(item);
+        });
+
+        if (feedbackEl) {
+            if (warnings.length > 0) {
+                feedbackEl.textContent = warnings.join(" ");
+                feedbackEl.classList.remove("hidden");
+            } else {
+                feedbackEl.textContent = "";
+                feedbackEl.classList.add("hidden");
+            }
+        }
+    }
+
+    if (photoInput) {
+        photoInput.addEventListener("change", renderPhotoPreviews);
+        document.querySelectorAll("[data-remove-photo-toggle]").forEach((cb) => {
+            cb.addEventListener("change", () => {
+                const card = cb.closest(".existing-photo-card");
+                if (card) {
+                    card.classList.toggle("is-marked-remove", cb.checked);
+                }
+                renderPhotoPreviews();
+            });
+        });
+    }
+
+    // Recipe Detail Gallery & Lightbox
+    const heroImg = document.getElementById("recipeHeroImg");
+    const thumbBtns = document.querySelectorAll(".recipe-gallery-thumb-btn");
+
+    if (heroImg && thumbBtns.length > 0) {
+        thumbBtns.forEach((btn) => {
+            btn.addEventListener("click", () => {
+                const nextSrc = btn.getAttribute("data-full-src");
+                if (nextSrc) {
+                    heroImg.src = nextSrc;
+                    thumbBtns.forEach((b) => b.classList.remove("active"));
+                    btn.classList.add("active");
+                }
+            });
+        });
+    }
+
+    if (heroImg) {
+        heroImg.addEventListener("click", () => {
+            const existing = document.querySelector(".photo-lightbox");
+            if (existing) existing.remove();
+
+            const overlay = document.createElement("div");
+            overlay.className = "photo-lightbox";
+            overlay.setAttribute("role", "dialog");
+            overlay.setAttribute("aria-modal", "true");
+
+            const closeBtn = document.createElement("button");
+            closeBtn.type = "button";
+            closeBtn.className = "photo-lightbox-close";
+            closeBtn.setAttribute("aria-label", "Close photo");
+            closeBtn.textContent = "✕";
+
+            const fullImg = document.createElement("img");
+            fullImg.src = heroImg.src;
+            fullImg.alt = heroImg.alt || "Recipe photo";
+
+            overlay.appendChild(closeBtn);
+            overlay.appendChild(fullImg);
+            document.body.appendChild(overlay);
+
+            function closeLightbox() {
+                overlay.remove();
+                document.removeEventListener("keydown", onKeyDown);
+            }
+
+            function onKeyDown(ev) {
+                if (ev.key === "Escape") closeLightbox();
+            }
+
+            overlay.addEventListener("click", (ev) => {
+                if (ev.target === overlay || ev.target === closeBtn) {
+                    closeLightbox();
+                }
+            });
+            document.addEventListener("keydown", onKeyDown);
+        });
+    }
+});

@@ -84,6 +84,35 @@
         </div>
     </header>
 
+    {{#if recipe.hasImages}}
+        <!-- Recipe Photo Gallery -->
+        <section class="recipe-gallery-card">
+            <div class="recipe-hero-wrapper">
+                <img
+                    id="recipeHeroImg"
+                    src="{{recipe.coverImageUrl}}"
+                    alt="{{recipe.title}}"
+                    class="recipe-hero-image"
+                    title="Click to view full size"
+                >
+            </div>
+            {{#if (gt recipe.images.length 1)}}
+                <div class="recipe-gallery-thumbs" role="list">
+                    {{#each recipe.images}}
+                        <button
+                            type="button"
+                            class="recipe-gallery-thumb-btn {{#if this.isCover}}active{{/if}}"
+                            data-full-src="{{this.url}}"
+                            aria-label="View recipe photo"
+                        >
+                            <img src="{{this.thumbUrl}}" alt="{{../recipe.title}} photo" loading="lazy">
+                        </button>
+                    {{/each}}
+                </div>
+            {{/if}}
+        </section>
+    {{/if}}
+
     <!-- Content Grid: Ingredients & Instructions -->
     <div class="recipe-content-grid">
         <section class="ingredients-card">

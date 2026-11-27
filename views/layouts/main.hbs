@@ -5,7 +5,16 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{title}}{{#if title}} - {{/if}}Recipe Sharing Platform</title>
-    <link rel="stylesheet" href="/styles.css?v=1.4">
+    {{#if recipe}}
+        <meta property="og:title" content="{{recipe.title}} - Recipe Sharing Platform">
+        {{#if recipe.description}}
+            <meta property="og:description" content="{{recipe.description}}">
+        {{/if}}
+        {{#if recipe.coverImageUrl}}
+            <meta property="og:image" content="{{recipe.coverImageUrl}}">
+        {{/if}}
+    {{/if}}
+    <link rel="stylesheet" href="/styles.css?v=1.6">
     <script src="/js/app.js" defer></script>
 </head>
 <body>

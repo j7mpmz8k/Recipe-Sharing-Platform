@@ -40,6 +40,7 @@ A full-stack, authenticated Recipe Sharing web application built with Node.js, E
 | **`npm start`** | Starts Node.js application (`node server.js`) |
 | **`npm run migrate`** | Applies database migrations (auto-creates `recipe_db` if missing) |
 | **`npm run db:pull`** | Encrypted SSH database sync from production PostgreSQL to local machine |
+| **`npm run media:pull`** | Encrypted SSH photo sync from production `recipe_uploads` volume to local `./uploads` |
 | **`npm run deploy`** | Triggers automated production deployment of `master` over SSH |
 | **`npm run prod:down`** | Takes down and removes production Docker containers over SSH (`docker compose down`) |
 | **`npm run prod:stop`** | Gracefully stops production Docker containers over SSH (`docker compose stop`) |
@@ -309,6 +310,8 @@ server {
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_ciphers HIGH:!aNULL:!MD5;
 
+    client_max_body_size 30M;
+
     location / {
         proxy_pass http://127.0.0.1:3000;
         proxy_http_version 1.1;
@@ -486,13 +489,13 @@ When logged into an account designated with administrative privileges (`ADMIN_US
   * **Online Members & Guest Visitors**: Separately tracks authenticated members vs. anonymous guests by client IP address (Cloudflare/proxy normalized), eliminating duplicate counting.
   * **Live Traffic & Request Logs**: In-memory circular buffer (capped at 100 entries, 0 DB overhead) capturing request timestamps, client IPs, user handles, HTTP methods, paths, status codes, and latency.
 * **Account Invitation System**:
-  * **Zero-Jump AJAX Generation**: Generate 48-hour invite links with optional reference names without page reload or jump. Automatically copies the link to your clipboard and inserts the row dynamically.
+  * **Zero-Jump AJAX Generation**: Generate 7-day invite links with optional reference names without page reload or jump. Automatically copies the link to your clipboard and inserts the row dynamically.
   * **Retention & Sorting**: Active invites always stay at the top (newest first). Accepted invites move to the bottom, displaying the accepting user and acceptance timestamp, and remain visible for **14 days** before automatic pruning.
   * **Crash-Proof Deletion**: Safely delete any active or accepted invite at any time via AJAX without affecting registered user accounts.
 * **Site-Wide Announcement Banners**:
   * Broadcast emergency or informational banners across the top of all site pages with 4 customizable styles (Yellow Warning, Red Alert, Blue Info, Green Announcement).
 * **One-Time Password Reset Links**:
-  * Generate 48-hour password reset tokens directly from the user table for community members who forget their credentials.
+  * Generate 7-day password reset tokens directly from the user table for community members who forget their credentials.
 * **4-Column Recipe Grid**:
   * Responsive desktop layout displaying up to 4 recipe cards per row (collapsing cleanly to 3, 2, or 1 column on smaller tablets and mobile screens).
 

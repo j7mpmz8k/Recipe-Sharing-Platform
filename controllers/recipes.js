@@ -1,7 +1,23 @@
 import express from "express";
 import { loadRecipes, loadUserProfile } from "../middleware/content.js";
 import { requireAuth, isAdminUser } from "../middleware/auth.js";
-import { createRecipe, getRecipeById, toggleRecipeFeatured } from "../models/recipes.js";
+import { uploadLimiter } from "../middleware/rateLimiter.js";
+import {
+    recipePhotosUpload,
+    processAndSaveImages,
+    deleteImageFiles,
+    MAX_IMAGES_PER_RECIPE
+} from "../middleware/upload.js";
+import {
+    createRecipe,
+    getRecipeById,
+    toggleRecipeFeatured,
+    getRecipeImages,
+    addRecipeImages,
+    deleteRecipeImagesByIds,
+    setCoverImage,
+    ensureCoverImage
+} from "../models/recipes.js";
 const recipesRouter = express.Router();
 const userRecipiesRouter = express.Router();
 
@@ -19,10 +35,32 @@ recipesRouter.get("/new", requireAuth, (req, res) => {
     res.render("recipes/new");
 });
 
-recipesRouter.post("/", requireAuth, async (req, res) => {
+recipesRouter.post("/", requireAuth, uploadLimiter, recipePhotosUpload, async (req, res) => {
     const { title, description, prep_time, cook_time, servings, ingredients, instructions, category } = req.body;
-    const recipeId = await createRecipe(title, description, ingredients, instructions, prep_time, cook_time, servings, req.user.id, req.user.username, category);
-    res.redirect(`/recipes/${recipeId}`);
+    if (req.uploadError) {
+        return res.status(400).render("recipes/new", { error: req.uploadError, formData: req.body });
+    }
+
+    let savedImages = [];
+    try {
+        savedImages = await processAndSaveImages(req.files || []);
+    } catch (err) {
+        return res.status(400).render("recipes/new", {
+            error: err.message || "Could not process one of the uploaded photos.",
+            formData: req.body
+        });
+    }
+
+    try {
+        const recipeId = await createRecipe(title, description, ingredients, instructions, prep_time, cook_time, servings, req.user.id, req.user.username, category);
+        if (savedImages.length > 0) {
+            await addRecipeImages(recipeId, savedImages, true);
+        }
+        res.redirect(`/recipes/${recipeId}`);
+    } catch (err) {
+        await deleteImageFiles(savedImages);
+        throw err;
+    }
 });
 
 recipesRouter.get("/:id", async (req, res, next) => {
@@ -50,14 +88,46 @@ recipesRouter.get("/:id/edit", requireAuth, async (req, res, next) => {
     }
 });
 
-recipesRouter.post("/:id", requireAuth, async (req, res, next) => {
+recipesRouter.post("/:id", requireAuth, uploadLimiter, recipePhotosUpload, async (req, res, next) => {
     const recipe = await getRecipeById(req.params.id, req.user.id);
     if (!recipe) {
         return next({ status: 404 });
     } else if (!recipe.isOwnedBy(req.user.id)) {
         return next({ status: 403 });
     } else {
-        const { title, description, prep_time, cook_time, servings, ingredients, instructions, category } = req.body;
+        const { title, description, prep_time, cook_time, servings, ingredients, instructions, category, remove_image_ids, cover_image_id } = req.body;
+        if (req.uploadError) {
+            res.locals.recipe = recipe;
+            return res.status(400).render("recipes/edit", { error: req.uploadError });
+        }
+
+        const rawRemoveIds = Array.isArray(remove_image_ids)
+            ? remove_image_ids
+            : (remove_image_ids ? [remove_image_ids] : []);
+        const existingIds = new Set(recipe.images.map(img => img.id));
+        const validRemoveIds = rawRemoveIds
+            .map(id => parseInt(id, 10))
+            .filter(id => !Number.isNaN(id) && existingIds.has(id));
+
+        const newFiles = req.files || [];
+        const remainingCount = recipe.images.length - validRemoveIds.length;
+        if (remainingCount + newFiles.length > MAX_IMAGES_PER_RECIPE) {
+            res.locals.recipe = recipe;
+            return res.status(400).render("recipes/edit", {
+                error: `A recipe can have at most ${MAX_IMAGES_PER_RECIPE} photos. Remove an existing photo before adding more.`
+            });
+        }
+
+        let savedImages = [];
+        try {
+            savedImages = await processAndSaveImages(newFiles);
+        } catch (err) {
+            res.locals.recipe = recipe;
+            return res.status(400).render("recipes/edit", {
+                error: err.message || "Could not process one of the uploaded photos."
+            });
+        }
+
         recipe.title = title;
         recipe.description = description;
         recipe.prepTime = prep_time || 0;
@@ -66,7 +136,23 @@ recipesRouter.post("/:id", requireAuth, async (req, res, next) => {
         recipe.ingredients = ingredients;
         recipe.instructions = instructions;
         recipe.category = category || "Other";
-        await recipe.saveEdit();
+        try {
+            await recipe.saveEdit();
+            const deletedRows = await deleteRecipeImagesByIds(recipe.recipeId, validRemoveIds);
+            if (savedImages.length > 0) {
+                await addRecipeImages(recipe.recipeId, savedImages, remainingCount === 0);
+            }
+            const parsedCoverId = parseInt(cover_image_id, 10);
+            if (!Number.isNaN(parsedCoverId) && !validRemoveIds.includes(parsedCoverId)) {
+                await setCoverImage(recipe.recipeId, parsedCoverId);
+            } else {
+                await ensureCoverImage(recipe.recipeId);
+            }
+            await deleteImageFiles(deletedRows);
+        } catch (err) {
+            await deleteImageFiles(savedImages);
+            throw err;
+        }
         res.redirect(`/recipes/${recipe.recipeId}`);
     }
 });
@@ -105,7 +191,9 @@ recipesRouter.post("/:id/delete", requireAuth, async (req, res, next) => {
     } else if (!recipe.canEdit) {
         next({ status: 403 });
     } else {
-        recipe.delete();
+        const images = await getRecipeImages(recipe.recipeId);
+        await recipe.delete();
+        await deleteImageFiles(images);
         res.redirect("/recipes");
     }
 })

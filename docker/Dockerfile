@@ -45,6 +45,9 @@ COPY --chown=node:node . .
 COPY --chown=node:node docker/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
+# Create writable uploads directory with node ownership (for the Docker volume)
+RUN mkdir -p /app/uploads && chown node:node /app/uploads
+
 # Run as non-privileged node user (UID 1000)
 USER node
 

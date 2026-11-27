@@ -109,6 +109,13 @@ export const generalLimiter = createRateLimiter({
     message: "Too many requests. Please slow down and try again in a few minutes."
 });
 
+// Upload limiter for recipe photo uploads (20 requests per 15 minutes)
+export const uploadLimiter = createRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 20,
+    message: "Too many photo uploads. Please wait a few minutes before trying again."
+});
+
 export function getTotalRateLimitedCount() {
     let count = 0;
     if (authLimiter && authLimiter.getBlockedCount) {
@@ -116,6 +123,9 @@ export function getTotalRateLimitedCount() {
     }
     if (generalLimiter && generalLimiter.getBlockedCount) {
         count = count + generalLimiter.getBlockedCount();
+    }
+    if (uploadLimiter && uploadLimiter.getBlockedCount) {
+        count = count + uploadLimiter.getBlockedCount();
     }
     return count;
 }

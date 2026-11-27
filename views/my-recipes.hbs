@@ -11,7 +11,20 @@
         <div class="recipe-grid">
             {{#each userProfile.recipes}}
                 <article class="recipe-card">
+                    {{#if this.coverThumbUrl}}
+                        <a href="/recipes/{{#if this.recipeId}}{{this.recipeId}}{{else}}{{this.id}}{{/if}}" class="recipe-card-media">
+                            <img src="{{this.coverThumbUrl}}" alt="{{this.title}}" class="recipe-card-thumb" loading="lazy">
+                            {{#if (gt this.imageCount 1)}}
+                                <span class="recipe-card-photo-badge">📷 {{this.imageCount}}</span>
+                            {{/if}}
+                        </a>
+                    {{/if}}
                     <div class="recipe-card-body">
+                        {{#unless this.coverThumbUrl}}
+                            {{#if this.category}}
+                                <span class="recipe-category-pill recipe-card-category">🏷️ {{this.category}}</span>
+                            {{/if}}
+                        {{/unless}}
                         <h3 class="recipe-title">
                             <a href="/recipes/{{#if this.recipeId}}{{this.recipeId}}{{else}}{{this.id}}{{/if}}">{{this.title}}</a>
                         </h3>
