@@ -346,7 +346,7 @@ function initAdminDashboard() {
                                     </button>
                                 </div>
                                 <small style="display: block; margin-top: 0.5rem; color: var(--text-muted); font-size: 0.825rem;">
-                                    ⏳ This invite link expires in 48 hours and becomes invalid once an account is registered.
+                                    ⏳ This invite link expires in 7 days and becomes invalid once an account is registered.
                                 </small>
                             </div>
                         </div>

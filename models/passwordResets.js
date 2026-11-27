@@ -4,8 +4,8 @@ import query from "../db/connection.js";
 
 export async function createPasswordReset(userId) {
     const token = crypto.randomBytes(24).toString("hex");
-    // Token expires in 48 hours
-    const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
+    // Token expires in 7 days
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 
     const rows = await query(`
         INSERT INTO password_resets (user_id, token, expires_at)

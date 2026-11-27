@@ -9,6 +9,8 @@ services:
     read_only: true
     tmpfs:
       - /tmp:noexec,nosuid,size=64m
+    volumes:
+      - recipe_uploads:/app/uploads
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -25,6 +27,7 @@ services:
       DB_PASSWORD: ${DB_PASSWORD}
       DB_NAME: ${DB_NAME:-recipe_db}
       RUN_MIGRATIONS: "true"
+      UPLOAD_DIR: /app/uploads
     depends_on:
       db:
         condition: service_healthy
@@ -86,6 +89,8 @@ services:
 volumes:
   postgres_data:
     name: recipe_postgres_data
+  recipe_uploads:
+    name: recipe_uploads
 
 networks:
   internal_backend:

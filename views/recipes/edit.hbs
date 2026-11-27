@@ -6,7 +6,7 @@
             <div class="alert alert-error">{{error}}</div>
         {{/if}}
 
-        <form id="edit-form" action="/recipes/{{#if recipe.recipeId}}{{recipe.recipeId}}{{else}}{{recipe.id}}{{/if}}" method="POST" class="auth-form">
+        <form id="edit-form" action="/recipes/{{#if recipe.recipeId}}{{recipe.recipeId}}{{else}}{{recipe.id}}{{/if}}" method="POST" enctype="multipart/form-data" class="auth-form">
             <div class="recipe-form-row">
                 <div class="form-group recipe-form-group-flex">
                     <label for="title">Recipe Title *</label>
@@ -58,6 +58,38 @@
                 <label for="instructions">Instructions *</label>
                 <span class="form-hint">Step-by-step cooking instructions</span>
                 <textarea id="instructions" name="instructions" rows="8" required placeholder="1. Preheat the oven to 375°F...&#10;2. Mix dry ingredients...">{{recipe.instructions}}</textarea>
+            </div>
+
+            <div class="form-group">
+                <label>Recipe Photos</label>
+                {{#if recipe.images.length}}
+                    <span class="form-hint">Choose a cover photo or mark photos to remove when saving changes.</span>
+                    <div class="existing-photos-grid">
+                        {{#each recipe.images}}
+                            <div class="existing-photo-card">
+                                <img src="{{this.thumbUrl}}" alt="Recipe photo" class="existing-photo-thumb">
+                                <div class="existing-photo-controls">
+                                    <label class="existing-photo-option">
+                                        <input type="radio" name="cover_image_id" value="{{this.id}}" {{#if this.isCover}}checked{{/if}}>
+                                        <span>★ Cover</span>
+                                    </label>
+                                    <label class="existing-photo-option existing-photo-remove">
+                                        <input type="checkbox" name="remove_image_ids" value="{{this.id}}" data-remove-photo-toggle>
+                                        <span>Remove</span>
+                                    </label>
+                                </div>
+                            </div>
+                        {{/each}}
+                    </div>
+                {{/if}}
+
+                <label for="photos" class="photo-add-label">Add More Photos (Optional)</label>
+                <span class="form-hint">Up to 5 total photos per recipe (JPEG, PNG, WebP, or animated GIF — max 10 MB each).</span>
+                <div class="photo-upload-box">
+                    <input type="file" id="photos" name="photos" accept="image/jpeg,image/png,image/webp,image/gif" multiple data-photo-input data-max-files="5" data-existing-count="{{recipe.images.length}}">
+                    <div class="photo-upload-feedback hidden" id="photoUploadFeedback"></div>
+                    <div class="photo-preview-grid" id="photoPreviewGrid"></div>
+                </div>
             </div>
 
             <div class="recipe-form-actions">

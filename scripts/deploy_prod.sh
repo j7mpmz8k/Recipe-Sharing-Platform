@@ -79,6 +79,8 @@ ssh -p "${PROD_SSH_PORT}" "${PROD_SSH_HOST}" 'bash -s' << 'EOF'
     docker compose exec -T db psql -U postgres -d recipe_db -c "ALTER TABLE invites ADD COLUMN IF NOT EXISTS accepted_at TIMESTAMP WITH TIME ZONE;" || true
     docker compose exec -T db psql -U postgres -d recipe_db -c "ALTER TABLE recipes ADD COLUMN IF NOT EXISTS category VARCHAR(50) DEFAULT 'Other';" || true
     docker compose exec -T db psql -U postgres -d recipe_db -c "ALTER TABLE recipes ADD COLUMN IF NOT EXISTS is_featured BOOLEAN DEFAULT FALSE;" || true
+    docker compose exec -T db psql -U postgres -d recipe_db -c "CREATE TABLE IF NOT EXISTS recipe_images (id SERIAL PRIMARY KEY, recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE, filename VARCHAR(255) NOT NULL, thumb_filename VARCHAR(255) NOT NULL, is_cover BOOLEAN NOT NULL DEFAULT FALSE, sort_order INTEGER NOT NULL DEFAULT 0, created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP);" || true
+    docker compose exec -T db psql -U postgres -d recipe_db -c "CREATE INDEX IF NOT EXISTS idx_recipe_images_recipe_id ON recipe_images (recipe_id, is_cover DESC, sort_order ASC, id ASC);" || true
 
     echo "==> Cleaning up unused images..."
     docker image prune -f

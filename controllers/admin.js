@@ -8,6 +8,8 @@ import { getSiteBanner, updateSiteBanner } from "../models/banner.js";
 import { getTotalRateLimitedCount } from "../middleware/rateLimiter.js";
 import { getActiveGuests, getOnlineCount } from "../middleware/activity.js";
 import { getRecentLogs } from "../middleware/logging.js";
+import { getUserRecipeImages } from "../models/recipes.js";
+import { deleteImageFiles } from "../middleware/upload.js";
 
 const adminRouter = express.Router();
 
@@ -248,7 +250,9 @@ adminRouter.post("/users/:id/delete", async (req, res) => {
         return res.render("admin/dashboard", data);
     }
 
+    const userImages = await getUserRecipeImages(targetUserId);
     await deleteUser(targetUserId);
+    await deleteImageFiles(userImages);
 
     const updatedData = await getDashboardData(req);
     updatedData.actionSuccess = `User account "${targetUser.username}" (#${targetUserId}) has been permanently deleted.`;
