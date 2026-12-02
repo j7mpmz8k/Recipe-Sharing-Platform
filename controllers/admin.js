@@ -1,21 +1,19 @@
 // controllers/admin.js
+// Admin Control Center routes: live analytics API, member moderation, site banners,
+// registration invite links, and one-time password reset tokens.
+
 import express from "express";
 import { requireAuth, requireAdmin } from "../middleware/auth.js";
-import { getAllUsers, toggleUserBlocked, updateUsername, updateUserProfile, deleteUser } from "../models/users.js";
+import { getAllUsers, toggleUserBlocked, updateUserProfile, deleteUser } from "../models/users.js";
+import { deleteAllUserSessions } from "../models/sessions.js";
 import { createInvite, getAllInvites, deleteInvite } from "../models/invites.js";
 import { createPasswordReset, getAllPasswordResets } from "../models/passwordResets.js";
 import { getSiteBanner, updateSiteBanner } from "../models/banner.js";
 import { getTotalRateLimitedCount } from "../middleware/rateLimiter.js";
-import { getActiveGuests, getOnlineCount } from "../middleware/activity.js";
+import { getActiveGuests, getOnlineCount, removeActiveUser } from "../middleware/activity.js";
 import { getRecentLogs } from "../middleware/logging.js";
 import { getUserRecipeImages } from "../models/recipes.js";
 import { deleteImageFiles } from "../middleware/upload.js";
-
-const adminRouter = express.Router();
-
-// Require both authentication and admin privileges for all routes in this router
-adminRouter.use(requireAuth);
-adminRouter.use(requireAdmin);
 
 function calculateUserStats(users) {
     let onlineCount = 0;
@@ -34,6 +32,38 @@ function calculateUserStats(users) {
     };
 }
 
+function findUserById(users, targetUserId) {
+    for (const u of users) {
+        if (u.id === targetUserId) {
+            return u;
+        }
+    }
+    return null;
+}
+
+function wantsJson(req) {
+    if (req.xhr) {
+        return true;
+    }
+    if (req.headers["content-type"] === "application/json") {
+        return true;
+    }
+    if (req.headers.accept && req.headers.accept.includes("application/json")) {
+        return true;
+    }
+    return false;
+}
+
+function formatDateTime(dateValue) {
+    return new Date(dateValue).toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit"
+    });
+}
+
 async function getDashboardData(req) {
     const users = await getAllUsers();
     const invites = await getAllInvites();
@@ -43,8 +73,7 @@ async function getDashboardData(req) {
     const stats = calculateUserStats(users);
     const activeGuests = getActiveGuests();
     const recentLogs = getRecentLogs();
-
-    const baseUrl = req ? `${req.protocol}://${req.get("host")}` : "";
+    const baseUrl = `${req.protocol}://${req.get("host")}`;
 
     return {
         users: users,
@@ -63,7 +92,13 @@ async function getDashboardData(req) {
     };
 }
 
-// Endpoint: Live data polling endpoint for Admin Dashboard
+const adminRouter = express.Router();
+
+// Require both authentication and admin privileges on every /admin route
+adminRouter.use(requireAuth);
+adminRouter.use(requireAdmin);
+
+// JSON polling endpoint used by public/js/admin-dashboard.js every 10 seconds
 adminRouter.get("/api/dashboard", async (req, res) => {
     try {
         const data = await getDashboardData(req);
@@ -83,30 +118,19 @@ adminRouter.get("/api/dashboard", async (req, res) => {
         });
     } catch (err) {
         console.error("Dashboard API error:", err);
-        res.status(500).json({ success: false, error: err.message });
+        res.status(500).json({ success: false, error: "Failed to load dashboard data" });
     }
 });
 
-// Endpoint: Real-time logs and active guests polling endpoint for Admin Dashboard
-adminRouter.get("/api/logs", (req, res) => {
-    res.json({
-        logs: getRecentLogs(),
-        guests: getActiveGuests()
-    });
-});
-
-// Admin Main Dashboard
 adminRouter.get("/", async (req, res) => {
     const data = await getDashboardData(req);
     res.render("admin/dashboard", data);
 });
 
-// Alias for /admin/users
 adminRouter.get("/users", (req, res) => {
     res.redirect("/admin");
 });
 
-// Endpoint: Update Site Announcement Banner
 adminRouter.post("/banner", async (req, res) => {
     const { message, banner_type, is_active } = req.body;
     const activeBool = is_active === "on" || is_active === "true" || is_active === true;
@@ -122,7 +146,6 @@ adminRouter.post("/banner", async (req, res) => {
     res.render("admin/dashboard", data);
 });
 
-// Endpoint: Disable / Clear Site Banner
 adminRouter.post("/banner/disable", async (req, res) => {
     const banner = await getSiteBanner();
     await updateSiteBanner(banner.message, banner.bannerType, false);
@@ -132,7 +155,6 @@ adminRouter.post("/banner/disable", async (req, res) => {
     res.render("admin/dashboard", data);
 });
 
-// Endpoint: Edit Member Profile (First Name, Last Name, Username)
 adminRouter.post("/users/:id/edit", async (req, res) => {
     const targetUserId = parseInt(req.params.id, 10);
     const { username, first_name, last_name } = req.body;
@@ -153,14 +175,7 @@ adminRouter.post("/users/:id/edit", async (req, res) => {
         return res.render("admin/dashboard", data);
     }
 
-    let targetUser = null;
-    for (const u of data.users) {
-        if (u.id === targetUserId) {
-            targetUser = u;
-            break;
-        }
-    }
-
+    const targetUser = findUserById(data.users, targetUserId);
     if (!targetUser) {
         data.error = "User not found.";
         return res.status(404).render("admin/dashboard", data);
@@ -186,62 +201,12 @@ adminRouter.post("/users/:id/edit", async (req, res) => {
     res.render("admin/dashboard", updatedData);
 });
 
-// Endpoint: Change User's Username
-adminRouter.post("/users/:id/change-username", async (req, res) => {
-    const targetUserId = parseInt(req.params.id, 10);
-    const { newUsername } = req.body;
-
-    const data = await getDashboardData(req);
-
-    if (!newUsername || newUsername.trim().length < 3) {
-        data.error = "Username must be at least 3 characters long.";
-        return res.render("admin/dashboard", data);
-    }
-
-    let targetUser = null;
-    for (const u of data.users) {
-        if (u.id === targetUserId) {
-            targetUser = u;
-            break;
-        }
-    }
-
-    if (!targetUser) {
-        data.error = "User not found.";
-        return res.status(404).render("admin/dashboard", data);
-    }
-
-    try {
-        await updateUsername(targetUserId, newUsername.trim());
-    } catch (err) {
-        if (err.code === "23505") {
-            data.error = `Username "${newUsername.trim()}" is already taken by another account!`;
-            return res.render("admin/dashboard", data);
-        }
-        data.error = "Failed to update username.";
-        return res.render("admin/dashboard", data);
-    }
-
-    const updatedData = await getDashboardData(req);
-    updatedData.actionSuccess = `Successfully changed username for User #${targetUserId} to "${newUsername.trim()}".`;
-    res.render("admin/dashboard", updatedData);
-});
-
-// Endpoint: Delete a User Account
 adminRouter.post("/users/:id/delete", async (req, res) => {
     const targetUserId = parseInt(req.params.id, 10);
     const data = await getDashboardData(req);
 
-    let targetUser = null;
-    for (const u of data.users) {
-        if (u.id === targetUserId) {
-            targetUser = u;
-            break;
-        }
-    }
-
+    const targetUser = findUserById(data.users, targetUserId);
     if (!targetUser) {
-        data.error = "User not found.";
         return res.redirect("/admin");
     }
 
@@ -252,6 +217,7 @@ adminRouter.post("/users/:id/delete", async (req, res) => {
 
     const userImages = await getUserRecipeImages(targetUserId);
     await deleteUser(targetUserId);
+    removeActiveUser(targetUserId);
     await deleteImageFiles(userImages);
 
     const updatedData = await getDashboardData(req);
@@ -259,55 +225,43 @@ adminRouter.post("/users/:id/delete", async (req, res) => {
     res.render("admin/dashboard", updatedData);
 });
 
-// Endpoint: Toggle Block / Unblock a User
 adminRouter.post("/users/:id/toggle-block", async (req, res) => {
     const targetUserId = parseInt(req.params.id, 10);
     const data = await getDashboardData(req);
 
-    let targetUser = null;
-    for (const u of data.users) {
-        if (u.id === targetUserId) {
-            targetUser = u;
-            break;
-        }
-    }
-
+    const targetUser = findUserById(data.users, targetUserId);
     if (!targetUser) {
         return res.redirect("/admin");
     }
 
-    // Protect administrators from being blocked
     if (targetUser.isAdmin) {
         data.error = "Administrators cannot be blocked.";
         return res.render("admin/dashboard", data);
     }
 
     await toggleUserBlocked(targetUserId);
+    await deleteAllUserSessions(targetUserId);
+    removeActiveUser(targetUserId);
     res.redirect("/admin");
 });
 
-// Endpoint: Generate Password Reset Link for a specific user
 adminRouter.post("/users/:id/reset-password", async (req, res) => {
     const targetUserId = parseInt(req.params.id, 10);
     const data = await getDashboardData(req);
 
-    let targetUser = null;
-    for (const u of data.users) {
-        if (u.id === targetUserId) {
-            targetUser = u;
-            break;
-        }
-    }
-
+    const targetUser = findUserById(data.users, targetUserId);
     if (!targetUser) {
         data.error = "User not found.";
         return res.status(404).render("admin/dashboard", data);
     }
 
+    if (targetUser.isAdmin) {
+        data.error = "Administrator passwords must be updated directly from Change Password.";
+        return res.render("admin/dashboard", data);
+    }
+
     const reset = await createPasswordReset(targetUser.id);
-    const host = req.get("host");
-    let protocol = req.protocol;
-    const resetUrl = `${protocol}://${host}/reset-password?token=${reset.token}`;
+    const resetUrl = `${req.protocol}://${req.get("host")}/reset-password?token=${reset.token}`;
 
     const updatedData = await getDashboardData(req);
     updatedData.resetSuccess = `Generated password reset link for "${targetUser.username}"!`;
@@ -316,24 +270,18 @@ adminRouter.post("/users/:id/reset-password", async (req, res) => {
     res.render("admin/dashboard", updatedData);
 });
 
-// Endpoint: Manage & Issue Account Invites
-adminRouter.get("/invites", async (req, res) => {
+adminRouter.get("/invites", (req, res) => {
     res.redirect("/admin#invites");
 });
 
 adminRouter.post("/invites", async (req, res) => {
     try {
-        const { name } = req.body;
-        const cleanName = (name || "").trim();
-
+        const rawName = req.body.name;
+        const cleanName = (rawName || "").trim();
         const newInvite = await createInvite(cleanName, req.user.id);
+        const inviteUrl = `${req.protocol}://${req.get("host")}/register?token=${newInvite.token}`;
 
-        const host = req.get("host");
-        const protocol = req.protocol;
-        const inviteUrl = `${protocol}://${host}/register?token=${newInvite.token}`;
-
-        if (req.xhr || req.headers["content-type"] === "application/json" || req.headers.accept?.includes("application/json")) {
-            const expiresDate = new Date(newInvite.expires_at);
+        if (wantsJson(req)) {
             return res.json({
                 success: true,
                 inviteUrl: inviteUrl,
@@ -349,20 +297,8 @@ adminRouter.post("/invites", async (req, res) => {
                     isUsable: true,
                     acceptedBy: "",
                     acceptedAt: null,
-                    createdAt: new Date(newInvite.created_at).toLocaleDateString("en-US", {
-                        month: "short",
-                        day: "numeric",
-                        year: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit"
-                    }),
-                    expiresAt: expiresDate.toLocaleDateString("en-US", {
-                        month: "short",
-                        day: "numeric",
-                        year: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit"
-                    })
+                    createdAt: formatDateTime(newInvite.created_at),
+                    expiresAt: formatDateTime(newInvite.expires_at)
                 }
             });
         }
@@ -374,28 +310,27 @@ adminRouter.post("/invites", async (req, res) => {
         res.render("admin/dashboard", updatedData);
     } catch (err) {
         console.error("Error creating invite:", err);
-        if (req.xhr || req.headers.accept?.includes("application/json")) {
+        if (wantsJson(req)) {
             return res.status(500).json({ success: false, error: "Failed to generate invite" });
         }
         res.redirect("/admin#invites");
     }
 });
 
-// Endpoint: Delete an Account Invite Link
 adminRouter.post("/invites/:id/delete", async (req, res) => {
     try {
         const inviteId = parseInt(req.params.id, 10);
-        if (!isNaN(inviteId)) {
+        if (!Number.isNaN(inviteId)) {
             await deleteInvite(inviteId);
         }
-        if (req.xhr || req.headers.accept?.includes("application/json") || req.headers["content-type"] === "application/json") {
+        if (wantsJson(req)) {
             return res.json({ success: true, id: inviteId });
         }
         res.redirect("/admin#invites");
     } catch (err) {
         console.error("Error deleting invite:", err);
-        if (req.xhr || req.headers.accept?.includes("application/json")) {
-            return res.status(500).json({ success: false, error: err.message });
+        if (wantsJson(req)) {
+            return res.status(500).json({ success: false, error: "Failed to delete invite" });
         }
         res.redirect("/admin#invites");
     }
