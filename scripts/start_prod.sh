@@ -45,6 +45,14 @@ echo "==> Starting production services..."
 ssh -p "${PROD_SSH_PORT}" "${PROD_SSH_HOST}" 'bash -s' << 'EOF'
     set -eo pipefail
     cd ~/docker_services/recipe-sharing-platform
+
+    if grep -q '"desktop.exe"' ~/.docker/config.json 2>/dev/null && ! command -v docker-credential-desktop.exe >/dev/null 2>&1; then
+        TMP_DOCKER_CFG="$(mktemp -d)"
+        echo "{}" > "${TMP_DOCKER_CFG}/config.json"
+        export DOCKER_CONFIG="${TMP_DOCKER_CFG}"
+        trap 'rm -rf "${TMP_DOCKER_CFG}"' EXIT
+    fi
+
     docker compose up -d
     echo ""
     echo "==> Production services status:"
