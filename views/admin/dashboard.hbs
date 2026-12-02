@@ -1,6 +1,6 @@
 <!-- views/admin/dashboard.hbs -->
 <!-- Admin Control Center: real-time metrics, member management, guest & traffic logs, banners, and invites. -->
-<link rel="stylesheet" href="/admin.css?v=1.7">
+<link rel="stylesheet" href="/admin.css?v=1.8">
 <div class="recipes-container admin-container">
     <!-- Admin Header -->
     <div class="section-header admin-header">
@@ -197,6 +197,17 @@
                                     {{#if this.isAdmin}}
                                         <span class="admin-user-protected">Protected</span>
                                     {{else}}
+                                        <form action="/admin/users/{{this.id}}/toggle-block" method="POST" class="admin-inline-form">
+                                            {{#if this.isBlocked}}
+                                                <button type="submit" class="btn admin-btn-unblock-user" data-confirm="Restore account access for {{this.username}}?">
+                                                    ✅ Unblock
+                                                </button>
+                                            {{else}}
+                                                <button type="submit" class="btn admin-btn-suspend-user" data-confirm="Suspend {{this.username}}? Their active sessions will be signed out immediately.">
+                                                    🚫 Suspend
+                                                </button>
+                                            {{/if}}
+                                        </form>
                                         <form action="/admin/users/{{this.id}}/delete" method="POST" class="admin-inline-form">
                                             <button type="submit" class="btn admin-btn-delete-user" data-confirm="WARNING: Are you sure you want to permanently delete user {{this.username}} and all their recipes? This cannot be undone.">
                                                 🗑️ Delete

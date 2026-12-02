@@ -239,10 +239,18 @@ adminRouter.post("/users/:id/toggle-block", async (req, res) => {
         return res.render("admin/dashboard", data);
     }
 
+    const wasBlocked = targetUser.isBlocked;
     await toggleUserBlocked(targetUserId);
     await deleteAllUserSessions(targetUserId);
     removeActiveUser(targetUserId);
-    res.redirect("/admin");
+
+    const updatedData = await getDashboardData(req);
+    if (wasBlocked) {
+        updatedData.actionSuccess = `Restored account access for "${targetUser.username}" (#${targetUserId}).`;
+    } else {
+        updatedData.actionSuccess = `Suspended account "${targetUser.username}" (#${targetUserId}) and revoked active sessions.`;
+    }
+    res.render("admin/dashboard", updatedData);
 });
 
 adminRouter.post("/users/:id/reset-password", async (req, res) => {
