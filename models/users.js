@@ -1,46 +1,71 @@
+// models/users.js
+// Database queries for user accounts, authentication lookups, and admin member listings.
+
 import query from "../db/connection.js";
 import bcrypt from "bcrypt";
 import { getUserRecipes, getFavoriteRecipes } from "./recipes.js";
 import { isAdminUser } from "../middleware/auth.js";
 
-export async function createUser(username, email, plainPassword, firstName = "", lastName = "") {
+function formatFullName(firstName, lastName, fallbackUsername) {
+    let fullName = firstName || "";
+    if (lastName) {
+        fullName = (fullName + " " + lastName).trim();
+    }
+    return fullName || fallbackUsername;
+}
+
+function formatDateShort(dateValue) {
+    return new Date(dateValue).toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric"
+    });
+}
+
+export async function createUser(username, email, plainPassword, firstName, lastName) {
     const hashedPassword = await bcrypt.hash(plainPassword, 10);
     const fName = (firstName || "").trim();
     const lName = (lastName || "").trim();
     const cleanUsername = (username || "").trim();
     const cleanEmail = (email || "").trim().toLowerCase();
-    const row = (await query(`
+    const rows = await query(`
         INSERT INTO users (username, email, password_hash, first_name, last_name)
         VALUES ($1, $2, $3, $4, $5)
         RETURNING id;
-    `, [cleanUsername, cleanEmail, hashedPassword, fName, lName]))[0];
-    return row.id;
+    `, [cleanUsername, cleanEmail, hashedPassword, fName, lName]);
+    return rows[0].id;
 }
+
 export async function findUser(username) {
     const cleanUsername = (username || "").trim();
-    const user = (await query(`
+    const rows = await query(`
         SELECT id, username, email, password_hash, first_name, last_name, is_blocked
         FROM users
         WHERE LOWER(username) = LOWER($1);
-    `, [cleanUsername]))[0];
-    return user || null;
+    `, [cleanUsername]);
+    return rows[0] || null;
 }
+
 export async function findUserByEmail(email) {
     const cleanEmail = (email || "").trim().toLowerCase();
-    const user = (await query(`
+    const rows = await query(`
         SELECT id, username, email, password_hash, first_name, last_name, is_blocked
         FROM users
         WHERE LOWER(email) = LOWER($1);
-    `, [cleanEmail]))[0];
-    return user || null;
+    `, [cleanEmail]);
+    return rows[0] || null;
 }
+
+// Looks up the logged-in user for a session cookie, enforcing a 24-hour server-side expiry
 export async function loadUser(sessionId) {
-    const user = (await query(`
+    const rows = await query(`
         SELECT u.id, u.username, u.email, u.first_name, u.last_name, u.is_blocked
         FROM users u
-        JOIN sessions s on u.id = s.user_id
-        WHERE session_id = $1;
-    `, [sessionId]))[0];
+        JOIN sessions s ON u.id = s.user_id
+        WHERE s.session_id = $1
+          AND s.created_at > NOW() - INTERVAL '24 hours';
+    `, [sessionId]);
+    const user = rows[0];
     if (!user) {
         return null;
     }
@@ -48,27 +73,26 @@ export async function loadUser(sessionId) {
     return user;
 }
 
-export async function getUserData(userId, viewerId = 0) {
-    const user = (await query(`
+export async function getUserData(userId, viewerId, options) {
+    const rows = await query(`
         SELECT id, username, email, first_name, last_name, created_at
         FROM users
         WHERE id = $1;
-    `, [userId]))[0];
-    if (!user) return null;
-    user.displayName = user.first_name || user.username;
-    let fullName = user.first_name || "";
-    if (user.last_name) {
-        fullName = (fullName + " " + user.last_name).trim();
+    `, [userId]);
+    const user = rows[0];
+    if (!user) {
+        return null;
     }
-    user.fullName = fullName || user.username;
-    user.createdAt = new Date(user.created_at).toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-        year: "numeric"
-    });
-    user.recipes = await getUserRecipes(userId, viewerId);
-    user.favoriteRecipes = await getFavoriteRecipes(userId);
-    return user || null;
+
+    user.displayName = user.first_name || user.username;
+    user.fullName = formatFullName(user.first_name, user.last_name, user.username);
+    user.createdAt = formatDateShort(user.created_at);
+
+    const includeRecipes = options.includeRecipes;
+    const includeFavorites = options.includeFavorites;
+    user.recipes = includeRecipes ? await getUserRecipes(userId, viewerId) : [];
+    user.favoriteRecipes = includeFavorites ? await getFavoriteRecipes(userId) : [];
+    return user;
 }
 
 export async function getAllUsers() {
@@ -82,14 +106,14 @@ export async function getAllUsers() {
     `);
 
     const now = Date.now();
-    return rows.map(u => {
+    const users = [];
+    for (const u of rows) {
         let isOnline = false;
         let lastOnlineText = "Never";
 
         if (u.last_active_at) {
             const lastActiveTime = new Date(u.last_active_at).getTime();
             const diffMs = now - lastActiveTime;
-            // Online if active within last 5 minutes (300,000 ms)
             if (diffMs <= 5 * 60 * 1000) {
                 isOnline = true;
                 lastOnlineText = "Online now";
@@ -100,25 +124,16 @@ export async function getAllUsers() {
                 const hours = Math.floor(diffMs / (60 * 60 * 1000));
                 lastOnlineText = `${hours}h ago`;
             } else {
-                lastOnlineText = new Date(u.last_active_at).toLocaleDateString("en-US", {
-                    month: "short",
-                    day: "numeric",
-                    year: "numeric"
-                });
+                lastOnlineText = formatDateShort(u.last_active_at);
             }
         }
 
-        let fullName = u.first_name || "";
-        if (u.last_name) {
-            fullName = (fullName + " " + u.last_name).trim();
-        }
-
-        return {
+        users.push({
             id: u.id,
             username: u.username,
             firstName: u.first_name || "",
             lastName: u.last_name || "",
-            fullName: fullName || u.username,
+            fullName: formatFullName(u.first_name, u.last_name, u.username),
             displayName: u.first_name || u.username,
             email: u.email,
             recipeCount: Number(u.recipe_count) || 0,
@@ -126,13 +141,10 @@ export async function getAllUsers() {
             isBlocked: Boolean(u.is_blocked),
             isOnline: isOnline,
             lastOnline: lastOnlineText,
-            createdAt: new Date(u.created_at).toLocaleDateString("en-US", {
-                month: "short",
-                day: "numeric",
-                year: "numeric"
-            })
-        };
-    });
+            createdAt: formatDateShort(u.created_at)
+        });
+    }
+    return users;
 }
 
 export async function toggleUserBlocked(userId) {
@@ -152,12 +164,12 @@ export async function updateUserLastActive(userId) {
 }
 
 export async function getUserPasswordHash(userId) {
-    const row = (await query(`
+    const rows = await query(`
         SELECT password_hash
         FROM users
         WHERE id = $1;
-    `, [userId]))[0];
-    return row ? row.password_hash : null;
+    `, [userId]);
+    return rows[0] ? rows[0].password_hash : null;
 }
 
 export async function updateUserPassword(userId, plainPassword) {
@@ -167,14 +179,6 @@ export async function updateUserPassword(userId, plainPassword) {
         SET password_hash = $2
         WHERE id = $1;
     `, [userId, hashedPassword]);
-}
-
-export async function updateUsername(userId, newUsername) {
-    await query(`
-        UPDATE users
-        SET username = $2
-        WHERE id = $1;
-    `, [userId, newUsername.trim()]);
 }
 
 export async function updateUserProfile(userId, username, firstName, lastName) {
@@ -194,6 +198,3 @@ export async function deleteUser(userId) {
         WHERE id = $1;
     `, [userId]);
 }
-
-
-

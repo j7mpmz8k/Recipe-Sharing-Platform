@@ -1,13 +1,41 @@
+// controllers/users.js
+// Handles invite-only registration, login/logout, password changes/resets, and member profiles.
+
 import express from "express";
 import bcrypt from "bcrypt";
 import { createUser, findUser, findUserByEmail, updateUserPassword, getUserPasswordHash } from "../models/users.js";
-import { createSession, deleteSession } from "../models/sessions.js";
+import { createSession, deleteSession, deleteAllUserSessions, deleteOtherUserSessions } from "../models/sessions.js";
 import { requireAuth } from "../middleware/auth.js";
 import { loadUserProfile } from "../middleware/content.js";
 import { authLimiter } from "../middleware/rateLimiter.js";
 import { findValidInvite, markInviteUsed } from "../models/invites.js";
 import { findValidPasswordReset, markPasswordResetUsed } from "../models/passwordResets.js";
 import { removeActiveUser } from "../middleware/activity.js";
+
+const CONTACT_EMAIL = "contact@recipes.jcardon.me";
+const SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+function setSessionCookie(res, sessionId) {
+    res.cookie("session_id", sessionId, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: process.env.NODE_ENV === "production",
+        maxAge: SESSION_MAX_AGE_MS
+    });
+}
+
+function renderRegisterFormError(res, invite, token, fields, errorMessage) {
+    return res.render("users/register", {
+        inviteOnly: false,
+        token: token,
+        inviteName: invite.name,
+        email: fields.email,
+        username: fields.username,
+        first_name: fields.first_name,
+        last_name: fields.last_name,
+        error: errorMessage
+    });
+}
 
 const usersRouter = express.Router();
 
@@ -19,7 +47,7 @@ usersRouter.get("/register", async (req, res) => {
     if (!token) {
         return res.render("users/register", {
             inviteOnly: true,
-            contactEmail: "contact@recipes.jcardon.me"
+            contactEmail: CONTACT_EMAIL
         });
     }
 
@@ -27,7 +55,7 @@ usersRouter.get("/register", async (req, res) => {
     if (!invite) {
         return res.render("users/register", {
             inviteOnly: true,
-            contactEmail: "contact@recipes.jcardon.me",
+            contactEmail: CONTACT_EMAIL,
             error: "This invitation link is invalid or has expired. Please request a new invite."
         });
     }
@@ -44,7 +72,7 @@ usersRouter.post("/register", authLimiter, async (req, res) => {
     if (!token) {
         return res.render("users/register", {
             inviteOnly: true,
-            contactEmail: "contact@recipes.jcardon.me",
+            contactEmail: CONTACT_EMAIL,
             error: "Registration requires a valid invite link."
         });
     }
@@ -53,105 +81,60 @@ usersRouter.post("/register", authLimiter, async (req, res) => {
     if (!invite) {
         return res.render("users/register", {
             inviteOnly: true,
-            contactEmail: "contact@recipes.jcardon.me",
+            contactEmail: CONTACT_EMAIL,
             error: "This invitation link is invalid or has expired."
         });
     }
 
     const cleanEmail = (email || "").trim().toLowerCase();
+    const formFields = {
+        email: cleanEmail || email,
+        username: username,
+        first_name: first_name,
+        last_name: last_name
+    };
+
     if (!cleanEmail || !cleanEmail.includes("@")) {
-        return res.render("users/register", {
-            inviteOnly: false,
-            token: token,
-            inviteName: invite.name,
-            email: email,
-            username: username,
-            first_name: first_name,
-            last_name: last_name,
-            error: "A valid email address is required!"
-        });
+        return renderRegisterFormError(res, invite, token, formFields, "A valid email address is required!");
     }
 
     if (!first_name || first_name.trim().length === 0) {
-        return res.render("users/register", {
-            inviteOnly: false,
-            token: token,
-            inviteName: invite.name,
-            email: cleanEmail,
-            username: username,
-            first_name: first_name,
-            last_name: last_name,
-            error: "First name is required!"
-        });
+        return renderRegisterFormError(res, invite, token, formFields, "First name is required!");
     }
 
     const cleanUsername = (username || "").trim();
     if (!cleanUsername || cleanUsername.length < 3) {
-        return res.render("users/register", {
-            inviteOnly: false,
-            token: token,
-            inviteName: invite.name,
-            email: cleanEmail,
-            username: username,
-            first_name: first_name,
-            last_name: last_name,
-            error: "Username must be at least 3 characters long!"
-        });
+        return renderRegisterFormError(res, invite, token, formFields, "Username must be at least 3 characters long!");
     }
 
-    if (password != confirmPassword) {
-        return res.render("users/register", {
-            inviteOnly: false,
-            token: token,
-            inviteName: invite.name,
-            email: cleanEmail,
-            username: username,
-            first_name: first_name,
-            last_name: last_name,
-            error: "Passwords do not match!"
-        });
+    if (password !== confirmPassword) {
+        return renderRegisterFormError(res, invite, token, formFields, "Passwords do not match!");
     }
+
     if (!password || password.length < 12) {
-        return res.render("users/register", {
-            inviteOnly: false,
-            token: token,
-            inviteName: invite.name,
-            email: cleanEmail,
-            username: username,
-            first_name: first_name,
-            last_name: last_name,
-            error: "Password must be at least 12 characters long!"
-        });
+        return renderRegisterFormError(res, invite, token, formFields, "Password must be at least 12 characters long!");
     }
 
-    // Check if username is already taken (case-insensitive)
     const existingUser = await findUser(cleanUsername);
     if (existingUser) {
-        return res.render("users/register", {
-            inviteOnly: false,
-            token: token,
-            inviteName: invite.name,
-            email: cleanEmail,
-            username: username,
-            first_name: first_name,
-            last_name: last_name,
-            error: `The username "${cleanUsername}" is already taken! Please choose another.`
-        });
+        return renderRegisterFormError(
+            res,
+            invite,
+            token,
+            formFields,
+            `The username "${cleanUsername}" is already taken! Please choose another.`
+        );
     }
 
-    // Check if email is already registered (case-insensitive)
     const existingEmail = await findUserByEmail(cleanEmail);
     if (existingEmail) {
-        return res.render("users/register", {
-            inviteOnly: false,
-            token: token,
-            inviteName: invite.name,
-            email: cleanEmail,
-            username: username,
-            first_name: first_name,
-            last_name: last_name,
-            error: `An account with the email "${cleanEmail}" already exists! Please log in instead.`
-        });
+        return renderRegisterFormError(
+            res,
+            invite,
+            token,
+            formFields,
+            `An account with the email "${cleanEmail}" already exists! Please log in instead.`
+        );
     }
 
     let userId;
@@ -168,28 +151,13 @@ usersRouter.post("/register", authLimiter, async (req, res) => {
                 errorMessage = "A user with that username or email already exists!";
             }
         }
-        return res.render("users/register", {
-            inviteOnly: false,
-            token: token,
-            inviteName: invite.name,
-            email: cleanEmail,
-            username: username,
-            first_name: first_name,
-            last_name: last_name,
-            error: errorMessage
-        });
+        return renderRegisterFormError(res, invite, token, formFields, errorMessage);
     }
 
-    // Invalidate invite token upon successful registration
     await markInviteUsed(token, userId);
 
     const sessionId = await createSession(userId);
-    res.cookie("session_id", sessionId, {
-        httpOnly: true,
-        sameSite: "lax",
-        secure: process.env.NODE_ENV === "production",
-        maxAge: 24 * 60 * 60 * 1000 // 1 day
-    });
+    setSessionCookie(res, sessionId);
     res.redirect("/");
 });
 
@@ -210,7 +178,8 @@ usersRouter.post("/login", authLimiter, async (req, res) => {
     const user = await findUser(username);
     if (!user || !(await bcrypt.compare(password, user.password_hash))) {
         return res.render("users/login", {
-            error: 'No user found with that password!',
+            username: username,
+            error: "Invalid username or password."
         });
     }
     if (user.is_blocked) {
@@ -219,12 +188,7 @@ usersRouter.post("/login", authLimiter, async (req, res) => {
         });
     }
     const sessionId = await createSession(user.id);
-    res.cookie("session_id", sessionId, {
-        httpOnly: true,
-        sameSite: "lax",
-        secure: process.env.NODE_ENV === "production",
-        maxAge: 24 * 60 * 60 * 1000 // 1 day
-    });
+    setSessionCookie(res, sessionId);
     res.redirect("/");
 });
 
@@ -237,7 +201,6 @@ usersRouter.post("/logout", requireAuth, async (req, res) => {
     res.redirect("/login");
 });
 
-// Password Reset consumption routes
 usersRouter.get("/reset-password", async (req, res) => {
     const token = req.query.token;
     if (!token) {
@@ -275,7 +238,7 @@ usersRouter.post("/reset-password", authLimiter, async (req, res) => {
         });
     }
 
-    if (password != confirmPassword) {
+    if (password !== confirmPassword) {
         return res.render("users/reset-password", {
             token: token,
             username: reset.username,
@@ -295,6 +258,8 @@ usersRouter.post("/reset-password", authLimiter, async (req, res) => {
 
     await updateUserPassword(reset.user_id, password);
     await markPasswordResetUsed(token);
+    await deleteAllUserSessions(reset.user_id);
+    removeActiveUser(reset.user_id);
 
     res.render("users/login", {
         success: "Your password has been reset successfully! Please log in with your new password."
@@ -348,6 +313,7 @@ usersRouter.post("/change-password", requireAuth, authLimiter, async (req, res) 
     }
 
     await updateUserPassword(req.user.id, newPassword);
+    await deleteOtherUserSessions(req.user.id, req.session);
 
     res.render("users/change-password", {
         success: "Your password has been changed successfully!"
@@ -359,9 +325,6 @@ usersRouter.all("/users/change-password", requireAuth, (req, res) => {
 });
 
 usersRouter.get("/users/:id", loadUserProfile, (req, res) => {
-    if (req.query.updated === "password") {
-        res.locals.passwordSuccess = "Your password has been changed successfully!";
-    }
     res.render("users/show");
 });
 

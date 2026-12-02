@@ -1,11 +1,13 @@
-<div class="auth-container error-container">
-    <div class="auth-card error-card">
+<!-- views/unauthorized.hbs -->
+<!-- Friendly 403 Forbidden page rendered when a user lacks permission for a resource or action. -->
+<div class="page-card-container error-container">
+    <div class="surface-card error-card">
         <div class="error-icon">🍪</div>
         <span class="error-badge badge-warning">Error 403</span>
         <h2 class="error-title">
             {{#if title}}{{title}}{{else}}Hands Off the Secret Sauce!{{/if}}
         </h2>
-        
+
         <p class="error-message">
             {{#if message}}
                 {{message}}

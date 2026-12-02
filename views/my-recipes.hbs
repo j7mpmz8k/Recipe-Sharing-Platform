@@ -1,3 +1,5 @@
+<!-- views/my-recipes.hbs -->
+<!-- Lists all recipes authored by the currently signed-in member. -->
 <div class="recipes-container">
     <div class="section-header">
         <div>
@@ -10,59 +12,7 @@
     {{#if userProfile.recipes.length}}
         <div class="recipe-grid">
             {{#each userProfile.recipes}}
-                <article class="recipe-card">
-                    {{#if this.coverThumbUrl}}
-                        <a href="/recipes/{{#if this.recipeId}}{{this.recipeId}}{{else}}{{this.id}}{{/if}}" class="recipe-card-media">
-                            <img src="{{this.coverThumbUrl}}" alt="{{this.title}}" class="recipe-card-thumb" loading="lazy">
-                            {{#if (gt this.imageCount 1)}}
-                                <span class="recipe-card-photo-badge">📷 {{this.imageCount}}</span>
-                            {{/if}}
-                        </a>
-                    {{/if}}
-                    <div class="recipe-card-body">
-                        {{#unless this.coverThumbUrl}}
-                            {{#if this.category}}
-                                <span class="recipe-category-pill recipe-card-category">🏷️ {{this.category}}</span>
-                            {{/if}}
-                        {{/unless}}
-                        <h3 class="recipe-title">
-                            <a href="/recipes/{{#if this.recipeId}}{{this.recipeId}}{{else}}{{this.id}}{{/if}}">{{this.title}}</a>
-                        </h3>
-                        {{#if this.description}}
-                            <p class="recipe-description">{{this.description}}</p>
-                        {{/if}}
-                        <div class="recipe-meta">
-                            <div class="recipe-meta-badges">
-                                {{#if this.prepTime}}
-                                    <span>⏱ {{this.prepTime}}m prep</span>
-                                {{else if this.prep_time}}
-                                    <span>⏱ {{this.prep_time}}m prep</span>
-                                {{/if}}
-                                {{#if this.cookTime}}
-                                    <span>🕒 {{this.cookTime}}m cook</span>
-                                {{else if this.cook_time}}
-                                    <span>🕒 {{this.cook_time}}m cook</span>
-                                {{/if}}
-                                {{#if this.servings}}
-                                    <span title="{{this.servings}} servings">🍽 {{this.servings}}</span>
-                                {{/if}}
-                            </div>
-                        </div>
-                    </div>
-                    <div class="recipe-card-footer">
-                        <div class="card-footer-left">
-                            <button type="button" class="btn-link share-card-btn" data-action="copy-share" data-title="{{this.title}}" data-author="{{#if this.authorName}}{{this.authorName}}{{else}}{{this.username}}{{/if}}" data-url="/recipes/{{#if this.recipeId}}{{this.recipeId}}{{else}}{{this.id}}{{/if}}" title="Copy shareable link">🔗</button>
-                            <button type="button" class="btn-link favorite-btn {{#if this.isFavorite}}favorited{{else if this.isFavorited}}favorited{{/if}}" data-recipe-id="{{#if this.recipeId}}{{this.recipeId}}{{else}}{{this.id}}{{/if}}" title="{{#if this.isFavorite}}Unfavorite this recipe{{else if this.isFavorited}}Unfavorite this recipe{{else}}Favorite this recipe{{/if}}">
-                                <span class="heart-icon">{{#if this.isFavorite}}❤️{{else if this.isFavorited}}❤️{{else}}🤍{{/if}}</span>
-                                <span class="favorite-count">{{#if this.favCount}}{{this.favCount}}{{else}}0{{/if}}</span>
-                            </button>
-                        </div>
-                        <div class="card-footer-actions">
-                            <a href="/recipes/{{#if this.recipeId}}{{this.recipeId}}{{else}}{{this.id}}{{/if}}/edit" class="btn-text btn-text-edit">✏️ Edit</a>
-                            <a href="/recipes/{{#if this.recipeId}}{{this.recipeId}}{{else}}{{this.id}}{{/if}}" class="btn-text">View Recipe &rarr;</a>
-                        </div>
-                    </div>
-                </article>
+                {{> recipe-card recipe=this hideAuthor=true}}
             {{/each}}
         </div>
     {{else}}

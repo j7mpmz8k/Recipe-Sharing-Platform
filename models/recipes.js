@@ -1,5 +1,39 @@
+// models/recipes.js
+// Database queries and domain model for recipes, recipe photos, categories, and favorites.
+
 import query from "../db/connection.js";
 import { MAX_IMAGES_PER_RECIPE } from "../middleware/upload.js";
+
+export const RECIPE_CATEGORIES = [
+    { value: "Breakfast", label: "🍳 Breakfast" },
+    { value: "Entree", label: "🍲 Entrée" },
+    { value: "Sides", label: "🥗 Sides" },
+    { value: "Desserts", label: "🍰 Desserts" },
+    { value: "Drinks", label: "🍹 Drinks" },
+    { value: "Other", label: "🍽️ Other" }
+];
+
+const RECIPE_CARD_SELECT_SQL = `
+    SELECT r.*, u.username, u.first_name, u.last_name,
+        COUNT(f.id) AS fav_count,
+        EXISTS(
+            SELECT 1 FROM favorites fav
+            WHERE fav.recipe_id = r.id AND fav.user_id = $1
+        ) AS is_favorite,
+        cover_img.filename AS cover_filename,
+        cover_img.thumb_filename AS cover_thumb_filename,
+        (SELECT COUNT(*) FROM recipe_images ri WHERE ri.recipe_id = r.id) AS image_count
+    FROM recipes r
+    JOIN users u ON r.user_id = u.id
+    LEFT JOIN favorites f ON r.id = f.recipe_id
+    LEFT JOIN LATERAL (
+        SELECT filename, thumb_filename
+        FROM recipe_images
+        WHERE recipe_id = r.id
+        ORDER BY is_cover DESC, sort_order ASC, id ASC
+        LIMIT 1
+    ) cover_img ON true
+`;
 
 function formatImageRow(row) {
     return {
@@ -12,6 +46,105 @@ function formatImageRow(row) {
         isCover: Boolean(row.is_cover),
         sortOrder: row.sort_order
     };
+}
+
+function formatRecipeDate(dateValue) {
+    return new Date(dateValue).toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric"
+    });
+}
+
+class Recipe {
+    constructor(row, viewerId) {
+        this.recipeId = row.id;
+        this.title = row.title;
+        this.description = row.description;
+        this.ingredients = row.ingredients;
+        if (this.ingredients) {
+            this.ingredientsList = this.ingredients
+                .split("\n")
+                .map((line) => line.trim())
+                .filter((line) => line.length > 0);
+        } else {
+            this.ingredientsList = [];
+        }
+        this.instructions = row.instructions;
+        this.prepTime = row.prep_time;
+        this.cookTime = row.cook_time;
+        this.servings = row.servings;
+        this.category = row.category || "Other";
+        this.isFeatured = Boolean(row.is_featured);
+        this.userId = row.user_id;
+        this.username = row.username;
+        this.firstName = row.first_name || "";
+        this.lastName = row.last_name || "";
+        this.authorName = row.first_name || row.username;
+        this.canEdit = viewerId > 0 && row.user_id === viewerId;
+        this.favCount = Number(row.fav_count) || 0;
+        this.isFavorite = Boolean(row.is_favorite);
+        this.coverFilename = row.cover_filename || null;
+        this.coverThumbFilename = row.cover_thumb_filename || null;
+        this.coverImageUrl = row.cover_filename ? `/uploads/${row.cover_filename}` : null;
+        this.coverThumbUrl = row.cover_thumb_filename ? `/uploads/${row.cover_thumb_filename}` : null;
+        this.imageCount = Number(row.image_count) || (this.coverFilename ? 1 : 0);
+        this.images = [];
+        this.hasImages = Boolean(this.coverImageUrl);
+        this.remainingImageSlots = Math.max(0, MAX_IMAGES_PER_RECIPE - this.imageCount);
+
+        // Mark as updated if edited more than 1 second after creation
+        this.isUpdated = (new Date(row.updated_at) - new Date(row.created_at)) > 1000;
+        this.createdAt = formatRecipeDate(row.created_at);
+        this.updatedAt = formatRecipeDate(row.updated_at);
+    }
+
+    setImages(images) {
+        this.images = images;
+        this.imageCount = images.length;
+        this.hasImages = images.length > 0;
+        this.remainingImageSlots = Math.max(0, MAX_IMAGES_PER_RECIPE - images.length);
+        const cover = images.find((img) => img.isCover) || images[0] || null;
+        this.coverFilename = cover ? cover.filename : null;
+        this.coverThumbFilename = cover ? cover.thumbFilename : null;
+        this.coverImageUrl = cover ? cover.url : null;
+        this.coverThumbUrl = cover ? cover.thumbUrl : null;
+    }
+
+    async saveEdit() {
+        await query(`
+            UPDATE recipes
+            SET user_id = $2,
+                title = $3,
+                description = $4,
+                ingredients = $5,
+                instructions = $6,
+                prep_time = $7,
+                cook_time = $8,
+                servings = $9,
+                category = $10,
+                updated_at = NOW()
+            WHERE id = $1;
+        `, [
+            this.recipeId,
+            this.userId,
+            this.title,
+            this.description,
+            this.ingredients,
+            this.instructions,
+            this.prepTime,
+            this.cookTime,
+            this.servings,
+            this.category || "Other"
+        ]);
+    }
+
+    async delete() {
+        await query(`
+            DELETE FROM recipes
+            WHERE id = $1;
+        `, [this.recipeId]);
+    }
 }
 
 export async function getRecipeImages(recipeId) {
@@ -34,38 +167,48 @@ export async function getUserRecipeImages(userId) {
     return rows.map(formatImageRow);
 }
 
-export async function addRecipeImages(recipeId, savedImages = [], makeFirstCover = false) {
-    if (!savedImages || savedImages.length === 0) return [];
+export async function addRecipeImages(recipeId, savedImages, makeFirstCover) {
+    if (!savedImages || savedImages.length === 0) {
+        return [];
+    }
     const existing = await query(
-        `SELECT COALESCE(MAX(sort_order), -1) AS max_order, COUNT(*)::int AS total FROM recipe_images WHERE recipe_id = $1;`,
+        `SELECT COALESCE(MAX(sort_order), -1) AS max_order, COUNT(*) AS total FROM recipe_images WHERE recipe_id = $1;`,
         [recipeId]
     );
     let nextOrder = Number(existing[0].max_order) + 1;
     const shouldSetFirstCover = makeFirstCover || Number(existing[0].total) === 0;
 
     const inserted = [];
-    for (let i = 0; i < savedImages.length; i++) {
-        const img = savedImages[i];
-        const isCover = shouldSetFirstCover && i === 0;
+    for (const [index, img] of savedImages.entries()) {
+        const isCover = shouldSetFirstCover && index === 0;
         const rows = await query(`
             INSERT INTO recipe_images (recipe_id, filename, thumb_filename, is_cover, sort_order)
             VALUES ($1, $2, $3, $4, $5)
             RETURNING id, recipe_id, filename, thumb_filename, is_cover, sort_order;
         `, [recipeId, img.filename, img.thumbFilename, isCover, nextOrder]);
         inserted.push(formatImageRow(rows[0]));
-        nextOrder++;
+        nextOrder = nextOrder + 1;
     }
     return inserted;
 }
 
-export async function deleteRecipeImagesByIds(recipeId, imageIds = []) {
-    if (!imageIds || imageIds.length === 0) return [];
-    const rows = await query(`
-        DELETE FROM recipe_images
-        WHERE recipe_id = $1 AND id = ANY($2::int[])
-        RETURNING id, recipe_id, filename, thumb_filename, is_cover, sort_order;
-    `, [recipeId, imageIds]);
-    return rows.map(formatImageRow);
+export async function deleteRecipeImagesByIds(recipeId, imageIds) {
+    if (!imageIds || imageIds.length === 0) {
+        return [];
+    }
+    const deleted = [];
+    for (const imageId of imageIds) {
+        const found = await query(`
+            SELECT id, recipe_id, filename, thumb_filename, is_cover, sort_order
+            FROM recipe_images
+            WHERE recipe_id = $1 AND id = $2;
+        `, [recipeId, imageId]);
+        if (found.length > 0) {
+            await query(`DELETE FROM recipe_images WHERE id = $1;`, [imageId]);
+            deleted.push(formatImageRow(found[0]));
+        }
+    }
+    return deleted;
 }
 
 export async function setCoverImage(recipeId, imageId) {
@@ -73,7 +216,9 @@ export async function setCoverImage(recipeId, imageId) {
         `SELECT id FROM recipe_images WHERE recipe_id = $1 AND id = $2;`,
         [recipeId, imageId]
     );
-    if (check.length === 0) return;
+    if (check.length === 0) {
+        return;
+    }
     await query(`UPDATE recipe_images SET is_cover = FALSE WHERE recipe_id = $1;`, [recipeId]);
     await query(`UPDATE recipe_images SET is_cover = TRUE WHERE recipe_id = $1 AND id = $2;`, [recipeId, imageId]);
 }
@@ -90,55 +235,37 @@ export async function ensureCoverImage(recipeId) {
     }
 }
 
-export async function createRecipe(title = "", description = "", ingredients = "", instructions = "", prepTime = 0, cookTime = 0, servings = 0, userId = 0, username = "", category = "Other") {
+export async function createRecipe(title, description, ingredients, instructions, prepTime, cookTime, servings, userId, category) {
     const cleanCat = (category || "Other").trim();
-    const r = (await query(`
+    const rows = await query(`
         INSERT INTO recipes (title, description, ingredients, instructions, prep_time, cook_time, servings, user_id, category)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         RETURNING id;
-        `, [title, description, ingredients, instructions, prepTime || 0, cookTime || 0, servings || 0, userId, cleanCat]))[0];
-    return r.id;
+    `, [title, description, ingredients, instructions, prepTime || 0, cookTime || 0, servings || 0, userId, cleanCat]);
+    return rows[0].id;
 }
 
-export async function getAllRecipes(userId = 0, querySearch = "", categoryFilter = "") {
+export async function getAllRecipes(viewerId, querySearch, categoryFilter) {
     const cleanCat = (categoryFilter || "").trim();
-    const rows = (await query(`
-            SELECT r.*, u.username, u.first_name, u.last_name,
-                COUNT(f.id) AS fav_count,
-                EXISTS(
-                    SELECT 1 FROM favorites fav
-                    WHERE fav.recipe_id = r.id AND fav.user_id = $1
-                ) AS is_favorite,
-                cover_img.filename AS cover_filename,
-                cover_img.thumb_filename AS cover_thumb_filename,
-                (SELECT COUNT(*)::int FROM recipe_images ri WHERE ri.recipe_id = r.id) AS image_count
-            FROM recipes r
-            JOIN users u ON r.user_id = u.id
-            LEFT JOIN favorites f ON r.id = f.recipe_id
-            LEFT JOIN LATERAL (
-                SELECT filename, thumb_filename
-                FROM recipe_images
-                WHERE recipe_id = r.id
-                ORDER BY is_cover DESC, sort_order ASC, id ASC
-                LIMIT 1
-            ) cover_img ON true
-            WHERE (
-                u.username ILIKE '%' || $2 || '%'
-                OR u.first_name ILIKE '%' || $2 || '%'
-                OR r.title ILIKE '%' || $2 || '%'
-                OR r.description ILIKE '%' || $2 || '%'
-                OR r.ingredients ILIKE '%' || $2 || '%'
-                OR r.instructions ILIKE '%' || $2 || '%'
-                OR r.category ILIKE '%' || $2 || '%'
-            )
-            AND ($3 = '' OR r.category = $3)
-            GROUP BY r.id, u.username, u.first_name, u.last_name, cover_img.filename, cover_img.thumb_filename
-            ORDER BY r.id DESC;
-        `, [userId, querySearch, cleanCat]));
-    return rows.map(r => new Recipe(r)) || [];
+    // Search matches public author first_name (never private login username) and recipe fields
+    const rows = await query(`
+        ${RECIPE_CARD_SELECT_SQL}
+        WHERE (
+            u.first_name ILIKE '%' || $2 || '%'
+            OR r.title ILIKE '%' || $2 || '%'
+            OR r.description ILIKE '%' || $2 || '%'
+            OR r.ingredients ILIKE '%' || $2 || '%'
+            OR r.instructions ILIKE '%' || $2 || '%'
+            OR r.category ILIKE '%' || $2 || '%'
+        )
+        AND ($3 = '' OR r.category = $3)
+        GROUP BY r.id, u.username, u.first_name, u.last_name, cover_img.filename, cover_img.thumb_filename
+        ORDER BY r.id DESC;
+    `, [viewerId, querySearch, cleanCat]);
+    return rows.map((r) => new Recipe(r, viewerId));
 }
 
-export async function getRecipeById(id, userId = 0) {
+export async function getRecipeById(id, viewerId) {
     const rows = await query(`
         SELECT r.*, u.username, u.first_name, u.last_name,
             COUNT(f.id) AS fav_count,
@@ -151,9 +278,11 @@ export async function getRecipeById(id, userId = 0) {
         LEFT JOIN favorites f ON r.id = f.recipe_id
         WHERE r.id = $1
         GROUP BY r.id, u.username, u.first_name, u.last_name;
-    `, [id, userId]);
-    if (rows.length === 0) return null;
-    const recipe = new Recipe(rows[0]);
+    `, [id, viewerId]);
+    if (rows.length === 0) {
+        return null;
+    }
+    const recipe = new Recipe(rows[0], viewerId);
     const images = await getRecipeImages(recipe.recipeId);
     recipe.setImages(images);
     return recipe;
@@ -168,8 +297,46 @@ export async function toggleRecipeFeatured(recipeId) {
     `, [recipeId]);
     return rows[0] || null;
 }
-export async function getUserRecipes(userId, viewerId = 0) {
-    const rows = (await query(`
+
+// Toggles a user's favorite on a single recipe without loading the entire recipe table
+export async function toggleRecipeFavorite(recipeId, userId) {
+    const exists = await query(`SELECT id FROM recipes WHERE id = $1;`, [recipeId]);
+    if (exists.length === 0) {
+        return null;
+    }
+
+    const existingFav = await query(
+        `SELECT id FROM favorites WHERE recipe_id = $1 AND user_id = $2;`,
+        [recipeId, userId]
+    );
+
+    let isFavorite = false;
+    if (existingFav.length > 0) {
+        await query(
+            `DELETE FROM favorites WHERE recipe_id = $1 AND user_id = $2;`,
+            [recipeId, userId]
+        );
+        isFavorite = false;
+    } else {
+        await query(
+            `INSERT INTO favorites (recipe_id, user_id) VALUES ($1, $2);`,
+            [recipeId, userId]
+        );
+        isFavorite = true;
+    }
+
+    const countRows = await query(
+        `SELECT COUNT(*) AS count FROM favorites WHERE recipe_id = $1;`,
+        [recipeId]
+    );
+    return {
+        isFavorite: isFavorite,
+        favoriteCount: Number(countRows[0].count) || 0
+    };
+}
+
+export async function getUserRecipes(userId, viewerId) {
+    const rows = await query(`
         SELECT r.*, u.username, u.first_name, u.last_name,
             COUNT(f.id) AS fav_count,
             EXISTS(
@@ -178,7 +345,7 @@ export async function getUserRecipes(userId, viewerId = 0) {
             ) AS is_favorite,
             cover_img.filename AS cover_filename,
             cover_img.thumb_filename AS cover_thumb_filename,
-            (SELECT COUNT(*)::int FROM recipe_images ri WHERE ri.recipe_id = r.id) AS image_count
+            (SELECT COUNT(*) FROM recipe_images ri WHERE ri.recipe_id = r.id) AS image_count
         FROM recipes r
         JOIN users u ON r.user_id = u.id
         LEFT JOIN favorites f ON r.id = f.recipe_id
@@ -192,46 +359,28 @@ export async function getUserRecipes(userId, viewerId = 0) {
         WHERE r.user_id = $1
         GROUP BY r.id, u.username, u.first_name, u.last_name, cover_img.filename, cover_img.thumb_filename
         ORDER BY r.id DESC;
-    `, [userId, viewerId]));
-    return rows.map(r => new Recipe(r)) || [];
+    `, [userId, viewerId]);
+    return rows.map((r) => new Recipe(r, viewerId));
 }
 
-export async function getFeaturedRecipes(userId = 0) {
-    const rows = (await query(`
-        SELECT r.*, u.username, u.first_name, u.last_name,
-            COUNT(f.id) AS fav_count,
-            EXISTS(
-                SELECT 1 FROM favorites fav
-                WHERE fav.recipe_id = r.id AND fav.user_id = $1
-            ) AS is_favorite,
-            cover_img.filename AS cover_filename,
-            cover_img.thumb_filename AS cover_thumb_filename,
-            (SELECT COUNT(*)::int FROM recipe_images ri WHERE ri.recipe_id = r.id) AS image_count
-        FROM recipes r
-        JOIN users u ON r.user_id = u.id
-        LEFT JOIN favorites f ON r.id = f.recipe_id
-        LEFT JOIN LATERAL (
-            SELECT filename, thumb_filename
-            FROM recipe_images
-            WHERE recipe_id = r.id
-            ORDER BY is_cover DESC, sort_order ASC, id ASC
-            LIMIT 1
-        ) cover_img ON true
+export async function getFeaturedRecipes(viewerId) {
+    const rows = await query(`
+        ${RECIPE_CARD_SELECT_SQL}
         GROUP BY r.id, u.username, u.first_name, u.last_name, cover_img.filename, cover_img.thumb_filename
         ORDER BY r.is_featured DESC, fav_count DESC, r.id DESC
         LIMIT 8;
-    `, [userId]));
-    return rows.map(r => new Recipe(r)) || [];
+    `, [viewerId]);
+    return rows.map((r) => new Recipe(r, viewerId));
 }
 
 export async function getFavoriteRecipes(userId) {
-    const rows = (await query(`
+    const rows = await query(`
         SELECT r.*, u.username, u.first_name, u.last_name,
-            COUNT(all_f.id) AS fav_count, 
+            COUNT(all_f.id) AS fav_count,
             true AS is_favorite,
             cover_img.filename AS cover_filename,
             cover_img.thumb_filename AS cover_thumb_filename,
-            (SELECT COUNT(*)::int FROM recipe_images ri WHERE ri.recipe_id = r.id) AS image_count
+            (SELECT COUNT(*) FROM recipe_images ri WHERE ri.recipe_id = r.id) AS image_count
         FROM favorites fav
         JOIN recipes r ON fav.recipe_id = r.id
         JOIN users u ON r.user_id = u.id
@@ -246,113 +395,6 @@ export async function getFavoriteRecipes(userId) {
         WHERE fav.user_id = $1
         GROUP BY r.id, u.username, u.first_name, u.last_name, cover_img.filename, cover_img.thumb_filename
         ORDER BY r.id DESC;
-    `, [userId]));
-    return rows.map(r => new Recipe(r)) || [];
-}
-
-class Recipe {
-    constructor(row) {
-        this.recipeId = row.id;
-        this.title = row.title;
-        this.description = row.description;
-        this.ingredients = row.ingredients;
-        if (this.ingredients) {//used only for rendering with checkboxes
-            this.ingredientsList = this.ingredients.split("\n").map(line => line.trim()).filter(line => line.length > 0);
-        } else {
-            this.ingredientsList = [];
-        }
-        this.instructions = row.instructions;
-        this.prepTime = row.prep_time;//minutes
-        this.cookTime = row.cook_time;//minutes
-        this.servings = row.servings;
-        this.category = row.category || "Other";
-        this.isFeatured = Boolean(row.is_featured);
-        this.userId = row.user_id;
-        this.username = row.username;
-        this.firstName = row.first_name || "";
-        this.lastName = row.last_name || "";
-        this.authorName = row.first_name || row.username;
-        this.canEdit = false;
-        this.favCount = Number(row.fav_count) || 0;
-        this.isFavorite = row.is_favorite;
-        this.coverFilename = row.cover_filename || null;
-        this.coverThumbFilename = row.cover_thumb_filename || null;
-        this.coverImageUrl = row.cover_filename ? `/uploads/${row.cover_filename}` : null;
-        this.coverThumbUrl = row.cover_thumb_filename ? `/uploads/${row.cover_thumb_filename}` : null;
-        this.imageCount = Number(row.image_count) || (this.coverFilename ? 1 : 0);
-        this.images = [];
-        this.hasImages = Boolean(this.coverImageUrl);
-        this.remainingImageSlots = Math.max(0, MAX_IMAGES_PER_RECIPE - this.imageCount);
-
-        // compare timestamps with 1 second buffer
-        this.isUpdated = (new Date(row.updated_at) - new Date(row.created_at)) > 1000;
-
-        // formatted as "Oct 31, 2026"
-        this.createdAt = new Date(row.created_at).toLocaleDateString("en-US", {
-            month: "short",
-            day: "numeric",
-            year: "numeric"
-        });
-        this.updatedAt = new Date(row.updated_at).toLocaleDateString("en-US", {
-            month: "short",
-            day: "numeric",
-            year: "numeric"
-        });
-    }
-
-    setImages(images = []) {
-        this.images = images;
-        this.imageCount = images.length;
-        this.hasImages = images.length > 0;
-        this.remainingImageSlots = Math.max(0, MAX_IMAGES_PER_RECIPE - images.length);
-        const cover = images.find(img => img.isCover) || images[0] || null;
-        this.coverFilename = cover ? cover.filename : null;
-        this.coverThumbFilename = cover ? cover.thumbFilename : null;
-        this.coverImageUrl = cover ? cover.url : null;
-        this.coverThumbUrl = cover ? cover.thumbUrl : null;
-    }
-
-    isOwnedBy(userId) {
-        this.canEdit = this.userId === userId;
-        return this.canEdit;
-    }
-
-    saveEdit = async () => {
-        await query(`
-            UPDATE recipes
-            SET user_id = $2,
-                title = $3,
-                description = $4,
-                ingredients = $5,
-                instructions = $6,
-                prep_time = $7,
-                cook_time = $8,
-                servings = $9,
-                category = $10,
-                updated_at = NOW()
-            WHERE id = $1;
-        `, [this.recipeId, this.userId, this.title, this.description, this.ingredients, this.instructions, this.prepTime, this.cookTime, this.servings, this.category || "Other"]);
-    }
-    toggleFavorite = async (userId) => {
-        if (!this.isFavorite) {
-            await query(`
-                INSERT INTO favorites (recipe_id, user_id)
-                VALUES($1, $2);    
-            `, [this.recipeId, userId]);
-            this.favCount++;
-        } else {
-            await query(`
-                DELETE FROM favorites
-                WHERE recipe_id = $1 AND user_id = $2;    
-            `, [this.recipeId, userId]);
-            this.favCount = Math.max(0, this.favCount - 1);
-        }
-        this.isFavorite = !this.isFavorite;
-    }
-    delete = async () => {
-        await query(`
-            DELETE FROM recipes
-            WHERE id = $1;    
-        `, [this.recipeId]);
-    }
+    `, [userId]);
+    return rows.map((r) => new Recipe(r, userId));
 }

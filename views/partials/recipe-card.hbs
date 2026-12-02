@@ -1,0 +1,87 @@
+{{!-- views/partials/recipe-card.hbs --}}
+{{!-- Reusable recipe grid card used on Home, All Recipes, My Recipes, Favorites, and User Profiles. --}}
+{{!-- Expected props: recipe (Recipe instance), optional hideAuthor=true --}}
+<article class="recipe-card">
+    {{#if recipe.coverThumbUrl}}
+        <a href="/recipes/{{recipe.recipeId}}" class="recipe-card-media">
+            <img src="{{recipe.coverThumbUrl}}" alt="{{recipe.title}}" class="recipe-card-thumb" loading="lazy">
+            {{#if (gt recipe.imageCount 1)}}
+                <span class="recipe-card-photo-badge">📷 {{recipe.imageCount}}</span>
+            {{/if}}
+        </a>
+    {{/if}}
+
+    <div class="recipe-card-body">
+        {{#unless recipe.coverThumbUrl}}
+            {{#if recipe.category}}
+                <span class="recipe-category-pill recipe-card-category">🏷️ {{recipe.category}}</span>
+            {{/if}}
+        {{/unless}}
+
+        <h3 class="recipe-title">
+            <a href="/recipes/{{recipe.recipeId}}">{{recipe.title}}</a>
+        </h3>
+
+        {{#unless hideAuthor}}
+            <p class="recipe-author">
+                By <a href="/users/{{recipe.userId}}">{{recipe.authorName}}</a>
+            </p>
+        {{/unless}}
+
+        {{#if recipe.description}}
+            <p class="recipe-card-description">{{recipe.description}}</p>
+        {{/if}}
+
+        <div class="recipe-meta">
+            <div class="recipe-meta-badges">
+                {{#if recipe.prepTime}}
+                    <span>⏱ {{recipe.prepTime}}m prep</span>
+                {{/if}}
+                {{#if recipe.cookTime}}
+                    <span>🕒 {{recipe.cookTime}}m cook</span>
+                {{/if}}
+                {{#if recipe.servings}}
+                    <span title="{{recipe.servings}} servings">🍽 {{recipe.servings}}</span>
+                {{/if}}
+            </div>
+        </div>
+    </div>
+
+    <div class="recipe-card-footer">
+        <div class="card-footer-left">
+            <button
+                type="button"
+                class="btn-link share-card-btn"
+                data-action="copy-share"
+                data-title="{{recipe.title}}"
+                data-author="{{recipe.authorName}}"
+                data-url="/recipes/{{recipe.recipeId}}"
+                title="Copy shareable link"
+            >🔗</button>
+
+            {{#if @root.user}}
+                <button
+                    type="button"
+                    class="btn-link favorite-btn {{#if recipe.isFavorite}}favorited{{/if}}"
+                    data-recipe-id="{{recipe.recipeId}}"
+                    title="{{#if recipe.isFavorite}}Unfavorite this recipe{{else}}Favorite this recipe{{/if}}"
+                >
+                    <span class="heart-icon">{{#if recipe.isFavorite}}❤️{{else}}🤍{{/if}}</span>
+                    <span class="favorite-count">{{recipe.favCount}}</span>
+                </button>
+            {{else}}
+                <span class="favorites-display" title="Log in to favorite recipes">
+                    <span class="heart-icon">🤍</span>
+                    <span class="favorite-count">{{recipe.favCount}}</span>
+                </span>
+            {{/if}}
+        </div>
+
+        <div class="card-footer-actions">
+            {{#if recipe.canEdit}}
+                <a href="/recipes/{{recipe.recipeId}}/edit" class="btn-text btn-text-edit">✏️ Edit</a>
+            {{/if}}
+            <a href="/recipes/{{recipe.recipeId}}" class="btn-text">View Recipe &rarr;</a>
+        </div>
+    </div>
+</article>
