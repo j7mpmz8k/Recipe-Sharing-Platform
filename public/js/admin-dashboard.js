@@ -1,467 +1,531 @@
 // public/js/admin-dashboard.js
-// Client-side interactions, modal controls, and real-time polling for the Admin Dashboard
+// Browser script loaded exclusively on /admin (views/admin/dashboard.hbs).
+// Uses safe DOM element creation (.textContent) rather than .innerHTML so untrusted
+// visitor URLs, User-Agents, or names can never execute scripts in an admin session.
 
-const STATUS_DESCRIPTIONS = {
-    200: "200 OK - Request succeeded",
-    201: "201 Created - Resource created successfully",
-    204: "204 No Content - Action succeeded with empty response",
-    301: "301 Moved Permanently - Resource has permanently moved",
-    302: "302 Found - Temporary redirect to another URL",
-    304: "304 Not Modified - Cached copy is fresh",
-    400: "400 Bad Request - Malformed request syntax or invalid input",
-    401: "401 Unauthorized - Authentication required to access",
-    403: "403 Forbidden - Access denied / insufficient permissions",
-    404: "404 Not Found - Requested endpoint does not exist",
-    405: "405 Method Not Allowed - HTTP method not supported on this endpoint",
-    422: "422 Unprocessable Entity - Validation error on submitted data",
-    429: "429 Too Many Requests - Rate limit exceeded (client throttled)",
-    500: "500 Internal Server Error - Unexpected server-side failure",
-    502: "502 Bad Gateway - Reverse proxy received invalid upstream response",
-    503: "503 Service Unavailable - Server temporarily down for maintenance or overloaded",
-    504: "504 Gateway Timeout - Upstream server timed out"
-};
-
-function getStatusHint(code) {
-    if (STATUS_DESCRIPTIONS[code]) return STATUS_DESCRIPTIONS[code];
-    if (code >= 500) return `${code} Server Error`;
-    if (code >= 400) return `${code} Client Error`;
-    if (code >= 300) return `${code} Redirect`;
-    if (code >= 200) return `${code} Success`;
-    return `${code} Status Code`;
+// Helper to create a DOM element with an optional class string and safe plain-text content
+function createEl(tag, className, text) {
+    const el = document.createElement(tag);
+    if (className) {
+        el.className = className;
+    }
+    if (text !== undefined && text !== null) {
+        el.textContent = String(text);
+    }
+    return el;
 }
 
+// -----------------------------------------------------------------
+// 1. Edit Member Profile Modal Controls
+// -----------------------------------------------------------------
 function openEditUserModal(id, username, firstName, lastName) {
-    const modal = document.getElementById('editUserModalBackdrop');
-    const form = document.getElementById('editUserForm');
-    const title = document.getElementById('editUserModalTitle');
-    const uInput = document.getElementById('edit_username');
-    const fnInput = document.getElementById('edit_first_name');
-    const lnInput = document.getElementById('edit_last_name');
+    const modal = document.getElementById("editUserModalBackdrop");
+    const form = document.getElementById("editUserForm");
+    const title = document.getElementById("editUserModalTitle");
+    const uInput = document.getElementById("edit_username");
+    const fnInput = document.getElementById("edit_first_name");
+    const lnInput = document.getElementById("edit_last_name");
 
-    if (form) form.action = '/admin/users/' + encodeURIComponent(id) + '/edit';
-    if (title) title.textContent = 'Edit Profile (User #' + id + ')';
-    if (uInput) uInput.value = username || '';
-    if (fnInput) fnInput.value = firstName || '';
-    if (lnInput) lnInput.value = lastName || '';
-
-    if (modal) modal.style.display = 'flex';
+    if (form) {
+        form.action = "/admin/users/" + encodeURIComponent(id) + "/edit";
+    }
+    if (title) {
+        title.textContent = "Edit Profile (User #" + id + ")";
+    }
+    if (uInput) {
+        uInput.value = username || "";
+    }
+    if (fnInput) {
+        fnInput.value = firstName || "";
+    }
+    if (lnInput) {
+        lnInput.value = lastName || "";
+    }
+    if (modal) {
+        modal.classList.add("is-open");
+    }
 }
 
 function closeEditUserModal() {
-    const modal = document.getElementById('editUserModalBackdrop');
-    if (modal) modal.style.display = 'none';
+    const modal = document.getElementById("editUserModalBackdrop");
+    if (modal) {
+        modal.classList.remove("is-open");
+    }
 }
 
-function copyInviteLink(url, btn) {
-    navigator.clipboard.writeText(url).then(() => {
-        const orig = btn.innerText;
-        btn.innerText = 'Copied!';
-        setTimeout(() => { btn.innerText = orig; }, 2000);
-    }).catch(() => {
-        prompt('Copy this invite link:', url);
-    });
+// -----------------------------------------------------------------
+// 2. Safe Row Builders (Match admin.css Classes & Support Dark Mode)
+// -----------------------------------------------------------------
+function renderUserStatusBadge(statusCell, user) {
+    statusCell.textContent = "";
+    let badgeClass = "admin-badge-offline";
+    let dotClass = "admin-dot-sm admin-dot-gray";
+    let label = "Offline";
+
+    if (user.isBlocked) {
+        badgeClass = "admin-badge-suspended";
+        dotClass = "admin-dot-sm admin-dot-red";
+        label = "Suspended";
+    } else if (user.isOnline) {
+        badgeClass = "admin-badge-online";
+        dotClass = "admin-dot-sm admin-dot-green";
+        label = "Online now";
+    }
+
+    const badge = createEl("span", badgeClass);
+    badge.appendChild(createEl("span", dotClass));
+    badge.appendChild(document.createTextNode(" " + label));
+    statusCell.appendChild(badge);
+}
+
+function buildGuestRow(guest) {
+    const tr = document.createElement("tr");
+    tr.appendChild(createEl("td", "admin-guest-ip", guest.ip));
+    tr.appendChild(createEl("td", "admin-guest-active", "● " + guest.lastSeen));
+    tr.appendChild(createEl("td", "admin-guest-path", guest.lastPath));
+    tr.appendChild(createEl("td", "text-muted", guest.device));
+    return tr;
+}
+
+function buildLogRow(log) {
+    const tr = createEl("tr", "admin-logs-row");
+    tr.appendChild(createEl("td", "admin-logs-cell text-muted", log.time));
+    tr.appendChild(createEl("td", "admin-logs-cell admin-guest-ip", log.ip));
+
+    const userTd = createEl("td", "admin-logs-cell");
+    if (log.isUser) {
+        userTd.appendChild(createEl("span", "admin-logs-user-badge", log.user));
+    } else {
+        userTd.appendChild(createEl("span", "text-muted", "guest"));
+    }
+    tr.appendChild(userTd);
+
+    let methodClass = "admin-method-success";
+    let statusBadgeVariant = "status-badge-active";
+    if (log.isRedirect) {
+        methodClass = "admin-method-redirect";
+        statusBadgeVariant = "status-badge-used";
+    } else if (log.isClientError) {
+        methodClass = "admin-method-client-error";
+        statusBadgeVariant = "status-badge-admin";
+    } else if (log.isServerError) {
+        methodClass = "admin-method-server-error";
+        statusBadgeVariant = "status-badge-suspended";
+    }
+
+    const methodTd = createEl("td", "admin-logs-cell");
+    methodTd.appendChild(createEl("span", methodClass, log.method));
+    tr.appendChild(methodTd);
+
+    tr.appendChild(createEl("td", "admin-logs-path-cell", log.path));
+
+    const statusTd = createEl("td", "admin-logs-cell");
+    const statusPill = createEl("span", "admin-logs-status-pill " + statusBadgeVariant, log.status);
+    if (log.statusHint) {
+        statusPill.title = log.statusHint;
+    }
+    statusTd.appendChild(statusPill);
+    tr.appendChild(statusTd);
+
+    tr.appendChild(createEl("td", "admin-logs-cell admin-table-right text-muted", log.duration));
+    return tr;
+}
+
+function buildInviteRow(inv) {
+    const tr = document.createElement("tr");
+    tr.id = "invite-row-" + inv.id;
+
+    const nameTd = document.createElement("td");
+    nameTd.appendChild(createEl("strong", "", inv.name));
+    tr.appendChild(nameTd);
+
+    let statusVariant = "status-badge-active";
+    if (inv.isAccepted) {
+        statusVariant = "status-badge-used";
+    } else if (inv.isExpired) {
+        statusVariant = "status-badge-expired";
+    }
+    const statusTd = document.createElement("td");
+    statusTd.appendChild(createEl("span", "status-badge " + statusVariant, inv.status));
+    tr.appendChild(statusTd);
+
+    const acceptedTd = document.createElement("td");
+    if (inv.acceptedBy) {
+        acceptedTd.appendChild(createEl("div", "", inv.acceptedBy));
+        if (inv.acceptedAt) {
+            acceptedTd.appendChild(createEl("div", "admin-hint-text", inv.acceptedAt));
+        }
+    } else {
+        acceptedTd.appendChild(createEl("span", "text-muted", "-"));
+    }
+    tr.appendChild(acceptedTd);
+
+    tr.appendChild(createEl("td", "text-muted", inv.createdAt));
+    tr.appendChild(createEl("td", "text-muted", inv.expiresAt));
+
+    const actionsTd = createEl("td", "admin-table-right");
+    const actionsWrap = createEl("div", "admin-table-actions");
+
+    if (inv.isUsable) {
+        const inviteUrl = window.location.origin + "/register?token=" + encodeURIComponent(inv.token);
+        const copyBtn = createEl("button", "btn btn-secondary admin-btn-sm", "📋 Copy");
+        copyBtn.type = "button";
+        copyBtn.title = "Copy registration link";
+        copyBtn.setAttribute("data-copy-text", inviteUrl);
+        copyBtn.setAttribute("data-copied-text", "Copied!");
+        actionsWrap.appendChild(copyBtn);
+    }
+
+    const deleteBtn = createEl("button", "btn-text admin-btn-delete-text", "🗑️ Delete");
+    deleteBtn.type = "button";
+    deleteBtn.title = "Delete this invite";
+    deleteBtn.dataset.action = "delete-invite";
+    deleteBtn.dataset.inviteId = String(inv.id);
+    actionsWrap.appendChild(deleteBtn);
+
+    actionsTd.appendChild(actionsWrap);
+    tr.appendChild(actionsTd);
+    return tr;
+}
+
+function renderInviteGeneratedAlert(alertContainer, inviteUrl) {
+    alertContainer.textContent = "";
+
+    const box = createEl("div", "alert alert-success admin-alert-box");
+    box.appendChild(createEl("p", "admin-alert-box-title", "✉️ Link generated & copied to clipboard!"));
+
+    const body = document.createElement("div");
+    body.appendChild(createEl("label", "admin-field-label", "Share this unique registration link with your invited guest:"));
+
+    const row = createEl("div", "admin-input-row");
+    const input = createEl("input", "admin-input-copyable");
+    input.type = "text";
+    input.value = inviteUrl;
+    input.readOnly = true;
+
+    const copyBtn = createEl("button", "btn btn-primary admin-copy-btn", "📋 Copy Link");
+    copyBtn.type = "button";
+    copyBtn.setAttribute("data-copy-text", inviteUrl);
+    copyBtn.setAttribute("data-copied-text", "Copied!");
+
+    row.appendChild(input);
+    row.appendChild(copyBtn);
+    body.appendChild(row);
+    body.appendChild(createEl("small", "admin-hint-text", "⏳ This invite link expires in 7 days and becomes invalid once an account is registered."));
+
+    box.appendChild(body);
+    alertContainer.appendChild(box);
+    alertContainer.classList.remove("hidden");
+}
+
+// -----------------------------------------------------------------
+// 3. Invite AJAX Delete & Dashboard Live Polling
+// -----------------------------------------------------------------
+function syncSectionVisibility(wrapperId, emptyNoticeId, hasItems) {
+    const wrapper = document.getElementById(wrapperId);
+    const emptyNotice = document.getElementById(emptyNoticeId);
+    if (wrapper) {
+        wrapper.classList.toggle("hidden", !hasItems);
+    }
+    if (emptyNotice) {
+        emptyNotice.classList.toggle("hidden", hasItems);
+    }
 }
 
 async function deleteInviteAjax(inviteId, btn) {
-    if (!confirm('Are you sure you want to delete this invite?')) return;
+    if (!window.confirm("Are you sure you want to delete this invite?")) {
+        return;
+    }
     try {
         btn.disabled = true;
-        const res = await fetch('/admin/invites/' + encodeURIComponent(inviteId) + '/delete', {
-            method: 'POST',
-            headers: { 'Accept': 'application/json' }
+        const res = await fetch("/admin/invites/" + encodeURIComponent(inviteId) + "/delete", {
+            method: "POST",
+            headers: { "Accept": "application/json" }
         });
+        if (res.redirected) {
+            window.location.href = res.url;
+            return;
+        }
         if (res.ok) {
-            const tr = document.getElementById('invite-row-' + inviteId) || btn.closest('tr');
+            const tr = document.getElementById("invite-row-" + inviteId) || btn.closest("tr");
             if (tr) {
-                tr.style.transition = 'opacity 0.25s ease, transform 0.25s ease';
-                tr.style.opacity = '0';
-                tr.style.transform = 'translateX(15px)';
+                tr.classList.add("admin-row-removing");
                 setTimeout(() => {
                     tr.remove();
-                    const tbody = document.getElementById('invites-table-body');
-                    const rows = tbody ? tbody.querySelectorAll('tr') : [];
-                    if (rows.length === 0) {
-                        const wrapper = document.getElementById('invites-table-wrapper');
-                        const emptyNotice = document.getElementById('invites-empty-notice');
-                        if (wrapper) wrapper.style.display = 'none';
-                        if (emptyNotice) emptyNotice.style.display = 'block';
-                    }
-                    const totalEl = document.getElementById('stat-total-invites');
+                    const tbody = document.getElementById("invites-table-body");
+                    const remainingRows = tbody ? tbody.querySelectorAll("tr").length : 0;
+                    syncSectionVisibility("invites-table-wrapper", "invites-empty-notice", remainingRows > 0);
+
+                    const totalEl = document.getElementById("stat-total-invites");
                     if (totalEl) {
                         const count = parseInt(totalEl.textContent, 10);
-                        if (!isNaN(count) && count > 0) totalEl.textContent = count - 1;
+                        if (!Number.isNaN(count) && count > 0) {
+                            totalEl.textContent = String(count - 1);
+                        }
                     }
                 }, 250);
             }
         } else {
-            alert('Could not delete invite.');
+            window.alert("Could not delete invite.");
             btn.disabled = false;
         }
-    } catch (e) {
-        console.error('Failed to delete invite:', e);
+    } catch (err) {
+        console.error("Failed to delete invite:", err);
         btn.disabled = false;
     }
 }
 
-// Refresh all admin dashboard data in real-time
-async function refreshAdminDashboard() {
-    try {
-        const res = await fetch('/admin/api/dashboard');
-        if (!res.ok) return;
-        const data = await res.json();
-        if (!data.success) return;
-
-        // 1. Metric counters
-        const totalUsersEl = document.getElementById('stat-total-users');
-        if (totalUsersEl && typeof data.totalUsers === 'number') totalUsersEl.textContent = data.totalUsers;
-
-        const onlineCountEl = document.getElementById('stat-online-count');
-        if (onlineCountEl && typeof data.onlineCount === 'number') onlineCountEl.textContent = data.onlineCount;
-
-        const onlineUsersEl = document.getElementById('stat-online-users');
-        if (onlineUsersEl && typeof data.onlineUsersCount === 'number') onlineUsersEl.textContent = data.onlineUsersCount;
-
-        const activeGuestsEl = document.getElementById('stat-active-guests');
-        if (activeGuestsEl && typeof data.activeGuestsCount === 'number') activeGuestsEl.textContent = data.activeGuestsCount;
-
-        const rateLimitedEl = document.getElementById('stat-rate-limited');
-        if (rateLimitedEl && typeof data.rateLimitedCount === 'number') rateLimitedEl.textContent = data.rateLimitedCount;
-
-        const totalInvitesEl = document.getElementById('stat-total-invites');
-        if (totalInvitesEl && typeof data.totalInvites === 'number') totalInvitesEl.textContent = data.totalInvites;
-
-        // Header online counter
-        const headerOnlineEl = document.getElementById('online-count-text');
-        if (headerOnlineEl && typeof data.onlineCount === 'number') {
-            headerOnlineEl.textContent = data.onlineCount + ' online';
-        }
-
-        // 2. Community Members status & last active
-        if (Array.isArray(data.users)) {
-            data.users.forEach(u => {
-                const statusCell = document.getElementById('user-status-' + u.id);
-                if (statusCell) {
-                    if (u.isBlocked) {
-                        statusCell.innerHTML = '<span style="display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.2rem 0.6rem; border-radius: 9999px; font-size: 0.775rem; font-weight: 700; background: #fee2e2; color: #991b1b;"><span style="width: 6px; height: 6px; background: #ef4444; border-radius: 50%;"></span>Suspended</span>';
-                    } else if (u.isOnline) {
-                        statusCell.innerHTML = '<span style="display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.2rem 0.6rem; border-radius: 9999px; font-size: 0.775rem; font-weight: 600; background: #def7ec; color: #03543f;"><span style="width: 6px; height: 6px; background: #22c55e; border-radius: 50%;"></span>Online now</span>';
-                    } else {
-                        statusCell.innerHTML = '<span style="display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.2rem 0.6rem; border-radius: 9999px; font-size: 0.775rem; font-weight: 500; background: #f3f4f6; color: #6b7280;"><span style="width: 6px; height: 6px; background: #9ca3af; border-radius: 50%;"></span>Offline</span>';
-                    }
-                }
-                const lastOnlineCell = document.getElementById('user-lastonline-' + u.id);
-                if (lastOnlineCell && u.lastOnline) {
-                    lastOnlineCell.textContent = u.lastOnline;
-                }
-            });
-        }
-
-        // 3. Active Guests table
-        const guestsBadge = document.getElementById('active-guests-badge');
-        if (guestsBadge && typeof data.activeGuestsCount === 'number') {
-            guestsBadge.textContent = data.activeGuestsCount + ' Online (Last 3 Mins)';
-        }
-        const guestsTbody = document.getElementById('guests-table-body');
-        if (guestsTbody && Array.isArray(data.guests)) {
-            if (data.guests.length === 0) {
-                guestsTbody.innerHTML = '<tr><td colspan="4" style="padding: 1rem; color: var(--text-muted);">No anonymous guest visitors active in the last 3 minutes.</td></tr>';
-            } else {
-                guestsTbody.innerHTML = data.guests.map(g => `
-                    <tr style="border-bottom: 1px solid var(--card-border, #edf2f7);">
-                        <td style="padding: 0.7rem 0.5rem; font-family: monospace; font-weight: 600; color: #1e40af;">${g.ip}</td>
-                        <td style="padding: 0.7rem 0.5rem; color: #16a34a; font-weight: 500;">● ${g.lastSeen}</td>
-                        <td style="padding: 0.7rem 0.5rem; color: var(--text-secondary); font-family: monospace; font-size: 0.85rem;">${g.lastPath}</td>
-                        <td style="padding: 0.7rem 0.5rem; color: var(--text-muted);">${g.device}</td>
-                    </tr>
-                `).join('');
-            }
-        }
-
-        // 4. Live Logs table
-        const logsBadge = document.getElementById('log-count-badge');
-        if (logsBadge && Array.isArray(data.logs)) {
-            logsBadge.textContent = 'Latest ' + data.logs.length + ' Requests';
-        }
-        const logsTbody = document.getElementById('logs-table-body');
-        if (logsTbody && Array.isArray(data.logs)) {
-            if (data.logs.length === 0) {
-                logsTbody.innerHTML = '<tr><td colspan="7" style="padding: 1.5rem; text-align: center; color: var(--text-muted);">No requests recorded yet.</td></tr>';
-            } else {
-                logsTbody.innerHTML = data.logs.map(log => {
-                    let statusStyle = 'background: #def7ec; color: #03543f;';
-                    let methodColor = '#16a34a';
-                    if (log.isRedirect) { statusStyle = 'background: #e1effe; color: #1e429f;'; methodColor = '#2563eb'; }
-                    else if (log.isClientError) { statusStyle = 'background: #fef3c7; color: #92400e;'; methodColor = '#d97706'; }
-                    else if (log.isServerError) { statusStyle = 'background: #fee2e2; color: #991b1b;'; methodColor = '#dc2626'; }
-
-                    const userHtml = log.isUser 
-                        ? `<span style="background: #e0f2fe; color: #0369a1; padding: 0.15rem 0.45rem; border-radius: 4px; font-weight: 600;">${log.user}</span>`
-                        : `<span style="color: var(--text-muted);">guest</span>`;
-
-                    const statusHint = log.statusHint || getStatusHint(log.status);
-
-                    return `
-                        <tr style="border-bottom: 1px solid var(--card-border, #edf2f7); font-family: monospace;">
-                            <td style="padding: 0.5rem 0.65rem; color: var(--text-muted); white-space: nowrap;">${log.time}</td>
-                            <td style="padding: 0.5rem 0.65rem; color: #1e40af; font-weight: 600; white-space: nowrap;">${log.ip}</td>
-                            <td style="padding: 0.5rem 0.65rem; white-space: nowrap;">${userHtml}</td>
-                            <td style="padding: 0.5rem 0.65rem; font-weight: 700;"><span style="color: ${methodColor};">${log.method}</span></td>
-                            <td style="padding: 0.5rem 0.65rem; color: var(--text-primary); max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${log.path}</td>
-                            <td style="padding: 0.5rem 0.65rem; white-space: nowrap;">
-                                <span title="${statusHint}" style="cursor: help; display: inline-block; padding: 0.1rem 0.4rem; border-radius: 4px; font-weight: 700; font-size: 0.775rem; ${statusStyle}">${log.status}</span>
-                            </td>
-                            <td style="padding: 0.5rem 0.65rem; text-align: right; color: var(--text-muted); white-space: nowrap;">${log.duration}</td>
-                        </tr>
-                    `;
-                }).join('');
-            }
-        }
-
-        // 5. Invites table (unaccepted at top, accepted at bottom)
-        const invitesTbody = document.getElementById('invites-table-body');
-        const invitesWrapper = document.getElementById('invites-table-wrapper');
-        const invitesEmpty = document.getElementById('invites-empty-notice');
-        if (invitesTbody && Array.isArray(data.invites)) {
-            if (data.invites.length === 0) {
-                if (invitesWrapper) invitesWrapper.style.display = 'none';
-                if (invitesEmpty) invitesEmpty.style.display = 'block';
-            } else {
-                if (invitesWrapper) invitesWrapper.style.display = 'block';
-                if (invitesEmpty) invitesEmpty.style.display = 'none';
-                invitesTbody.innerHTML = data.invites.map(inv => {
-                    let statusBadgeStyle = 'background: #def7ec; color: #03543f;';
-                    if (inv.isAccepted) statusBadgeStyle = 'background: #e1effe; color: #1e429f;';
-                    else if (inv.isExpired) statusBadgeStyle = 'background: #fde8e8; color: #9b1c1c;';
-
-                    let acceptedHtml = '<span style="color: var(--text-muted);">-</span>';
-                    if (inv.acceptedBy) {
-                        acceptedHtml = `<div>${inv.acceptedBy}</div>`;
-                        if (inv.acceptedAt) {
-                            acceptedHtml += `<div style="font-size: 0.775rem; color: var(--text-muted); margin-top: 0.15rem;">${inv.acceptedAt}</div>`;
-                        }
-                    }
-
-                    const copyBtn = inv.isUsable ? `
-                        <button type="button" class="btn btn-secondary" style="padding: 0.35rem 0.75rem; font-size: 0.775rem; font-weight: 600;" onclick="copyInviteLink('${window.location.origin}/register?token=${inv.token}', this)" title="Copy registration link">📋 Copy</button>
-                    ` : '';
-
-                    return `
-                        <tr id="invite-row-${inv.id}" style="border-bottom: 1px solid var(--card-border, #edf2f7);">
-                            <td style="padding: 0.65rem 0.5rem; font-weight: 600;">${inv.name}</td>
-                            <td style="padding: 0.65rem 0.5rem;">
-                                <span style="display: inline-block; padding: 0.15rem 0.5rem; border-radius: 10px; font-size: 0.75rem; font-weight: 600; ${statusBadgeStyle}">
-                                    ${inv.status}
-                                </span>
-                            </td>
-                            <td style="padding: 0.65rem 0.5rem; color: var(--text-secondary);">${acceptedHtml}</td>
-                            <td style="padding: 0.65rem 0.5rem; color: var(--text-muted);">${inv.createdAt}</td>
-                            <td style="padding: 0.65rem 0.5rem; color: var(--text-muted);">${inv.expiresAt}</td>
-                            <td style="padding: 0.65rem 0.5rem; text-align: right;">
-                                <div style="display: inline-flex; gap: 0.5rem; align-items: center; justify-content: flex-end;">
-                                    ${copyBtn}
-                                    <button type="button" class="btn-text" style="color: #e53e3e; font-size: 0.8rem; background: none; border: none; cursor: pointer; padding: 0.35rem 0.5rem;" title="Delete this invite" onclick="deleteInviteAjax(${inv.id}, this)">🗑️ Delete</button>
-                                </div>
-                            </td>
-                        </tr>
-                    `;
-                }).join('');
-            }
-        }
-    } catch (err) {
-        console.error('Error refreshing admin dashboard:', err);
+function updateStatText(id, value) {
+    const el = document.getElementById(id);
+    if (el && typeof value === "number") {
+        el.textContent = String(value);
     }
 }
 
-// Manual refresh button alias for live logs
-function refreshAdminLogs() {
-    refreshAdminDashboard();
+async function refreshAdminDashboard() {
+    try {
+        const res = await fetch("/admin/api/dashboard", {
+            headers: { "Accept": "application/json" }
+        });
+        if (res.redirected) {
+            window.location.href = res.url;
+            return;
+        }
+        if (!res.ok) {
+            return;
+        }
+        const data = await res.json();
+        if (!data.success) {
+            return;
+        }
+
+        // 1. Top metric counters + navbar online counter
+        updateStatText("stat-total-users", data.totalUsers);
+        updateStatText("stat-online-count", data.onlineCount);
+        updateStatText("stat-online-users", data.onlineUsersCount);
+        updateStatText("stat-active-guests", data.activeGuestsCount);
+        updateStatText("stat-rate-limited", data.rateLimitedCount);
+        updateStatText("stat-total-invites", data.totalInvites);
+
+        const headerOnlineEl = document.getElementById("online-count-text");
+        if (headerOnlineEl && typeof data.onlineCount === "number") {
+            headerOnlineEl.textContent = data.onlineCount + " online";
+        }
+
+        // 2. Community Members online/suspended badges & last active timestamps
+        if (Array.isArray(data.users)) {
+            for (const user of data.users) {
+                const statusCell = document.getElementById("user-status-" + user.id);
+                if (statusCell) {
+                    renderUserStatusBadge(statusCell, user);
+                }
+                const lastOnlineCell = document.getElementById("user-lastonline-" + user.id);
+                if (lastOnlineCell && user.lastOnline) {
+                    lastOnlineCell.textContent = user.lastOnline;
+                }
+            }
+        }
+
+        // 3. Active Guest Visitors table
+        const guestsBadge = document.getElementById("active-guests-badge");
+        if (guestsBadge && typeof data.activeGuestsCount === "number") {
+            guestsBadge.textContent = data.activeGuestsCount + " Online (Last 3 Mins)";
+        }
+        if (Array.isArray(data.guests)) {
+            syncSectionVisibility("guests-table-wrapper", "guests-empty-notice", data.guests.length > 0);
+            const guestsTbody = document.getElementById("guests-table-body");
+            if (guestsTbody) {
+                guestsTbody.textContent = "";
+                for (const guest of data.guests) {
+                    guestsTbody.appendChild(buildGuestRow(guest));
+                }
+            }
+        }
+
+        // 4. Live Traffic & Request Logs table
+        const logsBadge = document.getElementById("log-count-badge");
+        if (logsBadge && Array.isArray(data.logs)) {
+            logsBadge.textContent = "Latest " + data.logs.length + " Requests";
+        }
+        const logsTbody = document.getElementById("logs-table-body");
+        if (logsTbody && Array.isArray(data.logs)) {
+            logsTbody.textContent = "";
+            if (data.logs.length === 0) {
+                const emptyTr = document.createElement("tr");
+                const emptyTd = createEl(
+                    "td",
+                    "admin-empty-message text-muted",
+                    "No requests recorded in memory yet. Navigate around the site to populate live logs!"
+                );
+                emptyTd.colSpan = 7;
+                emptyTr.appendChild(emptyTd);
+                logsTbody.appendChild(emptyTr);
+            } else {
+                for (const log of data.logs) {
+                    logsTbody.appendChild(buildLogRow(log));
+                }
+            }
+        }
+
+        // 5. Account Invitations table
+        if (Array.isArray(data.invites)) {
+            syncSectionVisibility("invites-table-wrapper", "invites-empty-notice", data.invites.length > 0);
+            const invitesTbody = document.getElementById("invites-table-body");
+            if (invitesTbody) {
+                invitesTbody.textContent = "";
+                for (const inv of data.invites) {
+                    invitesTbody.appendChild(buildInviteRow(inv));
+                }
+            }
+        }
+    } catch (err) {
+        console.error("Error refreshing admin dashboard:", err);
+    }
 }
 
+// -----------------------------------------------------------------
+// 4. Dashboard Initialization & Event Delegation
+// -----------------------------------------------------------------
 function initAdminDashboard() {
-    // Close modal when clicking outside dialog container
-    const modalBackdrop = document.getElementById('editUserModalBackdrop');
+    const modalBackdrop = document.getElementById("editUserModalBackdrop");
     if (modalBackdrop) {
-        modalBackdrop.addEventListener('click', function(e) {
-            if (e.target === this) {
+        modalBackdrop.addEventListener("click", (e) => {
+            if (e.target === modalBackdrop) {
                 closeEditUserModal();
             }
         });
     }
 
-    // Intercept invite creation form submission to avoid full-page reload or jump
-    const inviteForm = document.getElementById('createInviteForm');
+    document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+            closeEditUserModal();
+        }
+    });
+
+    // Submit new invites via fetch() so the page doesn't reload or jump
+    const inviteForm = document.getElementById("createInviteForm");
     if (inviteForm) {
-        inviteForm.addEventListener('submit', async function(e) {
+        inviteForm.addEventListener("submit", async (e) => {
             e.preventDefault();
-            const input = document.getElementById('inviteNameInput');
-            const submitBtn = document.getElementById('generateInviteBtn');
-            const nameVal = input ? input.value : '';
+            const input = document.getElementById("inviteNameInput");
+            const submitBtn = document.getElementById("generateInviteBtn");
+            const nameVal = input ? input.value : "";
 
             try {
-                submitBtn.disabled = true;
-                submitBtn.innerText = '⏳ Generating...';
+                if (submitBtn) {
+                    submitBtn.disabled = true;
+                    submitBtn.textContent = "⏳ Generating...";
+                }
 
-                const res = await fetch('/admin/invites', {
-                    method: 'POST',
+                const res = await fetch("/admin/invites", {
+                    method: "POST",
                     headers: {
-                        'Content-Type': 'application/json',
-                        'Accept': 'application/json'
+                        "Content-Type": "application/json",
+                        "Accept": "application/json"
                     },
                     body: JSON.stringify({ name: nameVal })
                 });
 
-                if (!res.ok) throw new Error('Server returned ' + res.status);
+                if (res.redirected) {
+                    window.location.href = res.url;
+                    return;
+                }
+                if (!res.ok) {
+                    throw new Error("Server returned " + res.status);
+                }
                 const data = await res.json();
-                if (!data.success) throw new Error(data.error || 'Failed');
-
-                // Auto-copy to clipboard
-                if (data.inviteUrl) {
-                    navigator.clipboard.writeText(data.inviteUrl).catch(() => {});
+                if (!data.success) {
+                    throw new Error(data.error || "Failed to generate invite");
                 }
 
-                // Show inline confirmation alert inside #invites container
-                const alertBox = document.getElementById('invite-ajax-alert');
-                if (alertBox) {
-                    alertBox.innerHTML = `
-                        <div class="alert alert-success" style="padding: 1.15rem 1.25rem; border-radius: 8px;">
-                            <p style="font-weight: 600; margin-bottom: 0.5rem;">✉️ Link generated &amp; copied to clipboard!</p>
-                            <div>
-                                <label style="display: block; font-size: 0.85rem; margin-bottom: 0.35rem; color: var(--text-secondary);">
-                                    Share this unique registration link with your invited guest:
-                                </label>
-                                <div style="display: flex; gap: 0.5rem; align-items: center;">
-                                    <input 
-                                        type="text" 
-                                        value="${data.inviteUrl}" 
-                                        readonly 
-                                        style="flex: 1; padding: 0.65rem 0.75rem; font-family: monospace; font-size: 0.9rem; border-radius: 6px; border: 1px solid var(--input-border, #cbd5e0); background: #ffffff;"
-                                    >
-                                    <button 
-                                        type="button" 
-                                        class="btn btn-primary" 
-                                        onclick="navigator.clipboard.writeText('${data.inviteUrl}'); const b = this; b.innerText = 'Copied!'; setTimeout(() => { b.innerText = '📋 Copy Link'; }, 2000);"
-                                        style="white-space: nowrap; padding: 0.65rem 1rem;"
-                                    >
-                                        📋 Copy Link
-                                    </button>
-                                </div>
-                                <small style="display: block; margin-top: 0.5rem; color: var(--text-muted); font-size: 0.825rem;">
-                                    ⏳ This invite link expires in 7 days and becomes invalid once an account is registered.
-                                </small>
-                            </div>
-                        </div>
-                    `;
-                    alertBox.style.display = 'block';
+                if (data.inviteUrl && window.copyTextToClipboard) {
+                    window.copyTextToClipboard(data.inviteUrl);
                 }
 
-                // Clear name input
-                if (input) input.value = '';
+                const alertBox = document.getElementById("invite-ajax-alert");
+                if (alertBox && data.inviteUrl) {
+                    renderInviteGeneratedAlert(alertBox, data.inviteUrl);
+                }
 
-                // Update Total Invites count card
-                const totalEl = document.getElementById('stat-total-invites');
+                if (input) {
+                    input.value = "";
+                }
+
+                const totalEl = document.getElementById("stat-total-invites");
                 if (totalEl) {
                     const count = parseInt(totalEl.textContent, 10);
-                    if (!isNaN(count)) totalEl.textContent = count + 1;
+                    if (!Number.isNaN(count)) {
+                        totalEl.textContent = String(count + 1);
+                    }
                 }
 
-                // Show table wrapper, hide empty notice
-                const wrapper = document.getElementById('invites-table-wrapper');
-                const emptyNotice = document.getElementById('invites-empty-notice');
-                if (wrapper) wrapper.style.display = 'block';
-                if (emptyNotice) emptyNotice.style.display = 'none';
+                syncSectionVisibility("invites-table-wrapper", "invites-empty-notice", true);
 
-                // Prepend new row to table
-                const tbody = document.getElementById('invites-table-body');
+                const tbody = document.getElementById("invites-table-body");
                 if (tbody && data.invite) {
-                    const inv = data.invite;
-                    const tr = document.createElement('tr');
-                    tr.id = 'invite-row-' + inv.id;
-                    tr.style.borderBottom = '1px solid var(--card-border, #edf2f7)';
-                    tr.style.backgroundColor = '#f0fdf4';
-                    tr.innerHTML = `
-                        <td style="padding: 0.65rem 0.5rem; font-weight: 600;">${inv.name}</td>
-                        <td style="padding: 0.65rem 0.5rem;">
-                            <span style="display: inline-block; padding: 0.15rem 0.5rem; border-radius: 10px; font-size: 0.75rem; font-weight: 600; background: #def7ec; color: #03543f;">Active</span>
-                        </td>
-                        <td style="padding: 0.65rem 0.5rem; color: var(--text-secondary);"><span style="color: var(--text-muted);">-</span></td>
-                        <td style="padding: 0.65rem 0.5rem; color: var(--text-muted);">${inv.createdAt}</td>
-                        <td style="padding: 0.65rem 0.5rem; color: var(--text-muted);">${inv.expiresAt}</td>
-                        <td style="padding: 0.65rem 0.5rem; text-align: right;">
-                            <div style="display: inline-flex; gap: 0.5rem; align-items: center; justify-content: flex-end;">
-                                <button type="button" class="btn btn-secondary" style="padding: 0.35rem 0.75rem; font-size: 0.775rem; font-weight: 600;" onclick="copyInviteLink('${data.inviteUrl}', this)">📋 Copy</button>
-                                <button type="button" class="btn-text" style="color: #e53e3e; font-size: 0.8rem; background: none; border: none; cursor: pointer; padding: 0.35rem 0.5rem;" onclick="deleteInviteAjax(${inv.id}, this)">🗑️ Delete</button>
-                            </div>
-                        </td>
-                    `;
+                    const tr = buildInviteRow(data.invite);
+                    tr.classList.add("admin-row-highlight");
                     tbody.prepend(tr);
                     setTimeout(() => {
-                        tr.style.transition = 'background-color 1s ease';
-                        tr.style.backgroundColor = 'transparent';
+                        tr.classList.remove("admin-row-highlight");
                     }, 2000);
                 }
             } catch (err) {
-                console.error('Invite generation error:', err);
-                alert('Failed to generate invite link. Please try again.');
+                console.error("Invite generation error:", err);
+                window.alert("Failed to generate invite link. Please try again.");
             } finally {
-                submitBtn.disabled = false;
-                submitBtn.innerText = '➕ Generate Invite Link';
+                if (submitBtn) {
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = "➕ Generate Invite Link";
+                }
             }
         });
     }
 
-    // Start recurring poller every 10 seconds
-    setInterval(refreshAdminDashboard, 10000);
+    // Delegated button actions inside the Admin Dashboard
+    document.addEventListener("click", (e) => {
+        const actionBtn = e.target.closest("[data-action]");
+        if (!actionBtn) {
+            return;
+        }
+
+        switch (actionBtn.dataset.action) {
+            case "open-edit-user":
+                openEditUserModal(
+                    actionBtn.dataset.userId,
+                    actionBtn.dataset.username,
+                    actionBtn.dataset.firstName,
+                    actionBtn.dataset.lastName
+                );
+                break;
+            case "close-modal":
+                closeEditUserModal();
+                break;
+            case "refresh-logs":
+                refreshAdminDashboard();
+                break;
+            case "delete-invite":
+                deleteInviteAjax(actionBtn.dataset.inviteId, actionBtn);
+                break;
+        }
+    });
+
+    // Poll every 10 seconds only while the browser tab is visible
+    setInterval(() => {
+        if (!document.hidden) {
+            refreshAdminDashboard();
+        }
+    }, 10000);
+
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) {
+            refreshAdminDashboard();
+        }
+    });
 }
 
-// Auto-initialize once DOM content is parsed
-if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initAdminDashboard);
+if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initAdminDashboard);
 } else {
     initAdminDashboard();
 }
-
-// Delegated click handling for data-action attributes
-document.addEventListener('click', (e) => {
-    const editBtn = e.target.closest('[data-action="open-edit-user"]');
-    if (editBtn) {
-        openEditUserModal(
-            editBtn.dataset.userId,
-            editBtn.dataset.username,
-            editBtn.dataset.firstName,
-            editBtn.dataset.lastName
-        );
-        return;
-    }
-
-    const closeBtn = e.target.closest('[data-action="close-modal"]');
-    if (closeBtn) {
-        closeEditUserModal();
-        return;
-    }
-
-    const refreshLogsBtn = e.target.closest('[data-action="refresh-logs"]');
-    if (refreshLogsBtn) {
-        refreshAdminLogs();
-        return;
-    }
-
-    const copyInviteBtn = e.target.closest('[data-action="copy-invite"]');
-    if (copyInviteBtn) {
-        copyInviteLink(copyInviteBtn.dataset.url, copyInviteBtn);
-        return;
-    }
-
-    const deleteInviteBtn = e.target.closest('[data-action="delete-invite"]');
-    if (deleteInviteBtn) {
-        deleteInviteAjax(deleteInviteBtn.dataset.inviteId, deleteInviteBtn);
-        return;
-    }
-});
-
-// Ensure global functions are accessible to any remaining callers
-window.openEditUserModal = openEditUserModal;
-window.closeEditUserModal = closeEditUserModal;
-window.copyInviteLink = copyInviteLink;
-window.deleteInviteAjax = deleteInviteAjax;
-window.refreshAdminDashboard = refreshAdminDashboard;
-window.refreshAdminLogs = refreshAdminLogs;

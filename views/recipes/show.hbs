@@ -1,26 +1,32 @@
 <!-- views/recipes/show.hbs -->
+<!-- Full recipe view: metadata, favorite & share controls, photo gallery/lightbox, and interactive checklist. -->
 <div class="recipe-detail-container">
-    <!-- Header Card -->
     <header class="recipe-header-card">
         <div class="section-header">
             <div>
                 {{#if user.isAdmin}}
                     <div class="admin-feature-wrapper">
-                        <button type="button" id="adminFeatureBtn" class="btn btn-secondary btn-sm {{#if recipe.isFeatured}}is-featured{{/if}}" data-recipe-id="{{recipe.recipeId}}" title="Toggle featured recipe on homepage">
+                        <button
+                            type="button"
+                            id="adminFeatureBtn"
+                            class="btn btn-secondary btn-sm {{#if recipe.isFeatured}}is-featured{{/if}}"
+                            data-recipe-id="{{recipe.recipeId}}"
+                            title="Toggle featured recipe on homepage"
+                        >
                             <span id="adminFeatureText">{{#if recipe.isFeatured}}★ Featured on Home{{else}}☆ Feature on Home{{/if}}</span>
                         </button>
                     </div>
                 {{/if}}
+
                 <div class="recipe-title-wrapper">
                     <h1>{{recipe.title}}</h1>
                     {{#if recipe.category}}
-                        <span class="recipe-category-pill">
-                            🏷️ {{recipe.category}}
-                        </span>
+                        <span class="recipe-category-pill">🏷️ {{recipe.category}}</span>
                     {{/if}}
                 </div>
+
                 <div class="author-badge">
-                    <span>By <a href="/users/{{#if recipe.userId}}{{recipe.userId}}{{else}}{{recipe.user_id}}{{/if}}">{{#if recipe.authorName}}{{recipe.authorName}}{{else}}{{recipe.username}}{{/if}}</a></span>
+                    <span>By <a href="/users/{{recipe.userId}}">{{recipe.authorName}}</a></span>
                     <span class="text-muted">• {{recipe.createdAt}}</span>
                     {{#if recipe.isUpdated}}
                         <span class="text-muted">(Updated {{recipe.updatedAt}})</span>
@@ -28,54 +34,59 @@
                 </div>
             </div>
 
-            <!-- Action buttons: Edit (for owner) -->
             {{#if recipe.canEdit}}
                 <div class="recipe-owner-actions">
-                    <a href="/recipes/{{#if recipe.recipeId}}{{recipe.recipeId}}{{else}}{{recipe.id}}{{/if}}/edit" class="btn btn-secondary btn-sm">✏️ Edit</a>
+                    <a href="/recipes/{{recipe.recipeId}}/edit" class="btn btn-secondary btn-sm">✏️ Edit</a>
                 </div>
             {{/if}}
         </div>
 
         {{#if recipe.description}}
-            <p class="recipe-detail-description recipe-description">{{recipe.description}}</p>
+            <p class="recipe-detail-description">{{recipe.description}}</p>
         {{/if}}
 
         <div class="recipe-header-meta">
             <div class="recipe-meta recipe-meta-row">
                 {{#if recipe.prepTime}}
                     <span>⏱ Prep: {{recipe.prepTime}} min</span>
-                {{else if recipe.prep_time}}
-                    <span>⏱ Prep: {{recipe.prep_time}} min</span>
                 {{/if}}
                 {{#if recipe.cookTime}}
                     <span>🕒 Cook: {{recipe.cookTime}} min</span>
-                {{else if recipe.cook_time}}
-                    <span>🕒 Cook: {{recipe.cook_time}} min</span>
                 {{/if}}
                 {{#if recipe.servings}}
                     <span>🍽 Servings: {{recipe.servings}}</span>
                 {{/if}}
-
             </div>
 
-            <!-- Recipe Actions: Favorite & Copy Link -->
             <div class="recipe-meta-actions">
                 {{#if user}}
-                    <button type="button" class="btn btn-secondary btn-sm favorite-btn {{#if isFavorited}}favorited{{else if recipe.isFavorite}}favorited{{/if}}" data-recipe-id="{{#if recipe.recipeId}}{{recipe.recipeId}}{{else}}{{recipe.id}}{{/if}}" title="{{#if isFavorited}}Unfavorite this recipe{{else if recipe.isFavorite}}Unfavorite this recipe{{else}}Favorite this recipe{{/if}}">
-                        <span class="heart-icon">{{#if isFavorited}}❤️{{else if recipe.isFavorite}}❤️{{else}}🤍{{/if}}</span>
-                        <span class="favorite-text">{{#if isFavorited}}Favorited{{else}}Favorite{{/if}}</span>
-                        (<span class="favorite-count">{{#if recipe.favCount}}{{recipe.favCount}}{{else}}0{{/if}}</span>)
+                    <button
+                        type="button"
+                        class="btn btn-secondary btn-sm favorite-btn {{#if recipe.isFavorite}}favorited{{/if}}"
+                        data-recipe-id="{{recipe.recipeId}}"
+                        title="{{#if recipe.isFavorite}}Unfavorite this recipe{{else}}Favorite this recipe{{/if}}"
+                    >
+                        <span class="heart-icon">{{#if recipe.isFavorite}}❤️{{else}}🤍{{/if}}</span>
+                        <span class="favorite-text">{{#if recipe.isFavorite}}Favorited{{else}}Favorite{{/if}}</span>
+                        (<span class="favorite-count">{{recipe.favCount}}</span>)
                     </button>
                 {{else}}
                     <span class="btn btn-secondary btn-sm favorites-display-btn" title="Log in to favorite this recipe">
                         <span class="heart-icon">🤍</span>
                         <span class="favorite-text">Favorites</span>
-                        (<span class="favorite-count">{{#if recipe.favCount}}{{recipe.favCount}}{{else}}0{{/if}}</span>)
+                        (<span class="favorite-count">{{recipe.favCount}}</span>)
                     </span>
                 {{/if}}
 
                 <div class="recipe-copy-wrapper">
-                    <button type="button" class="btn btn-secondary btn-sm recipe-copy-btn" data-action="copy-share" data-title="{{recipe.title}}" data-author="{{#if recipe.authorName}}{{recipe.authorName}}{{else}}{{recipe.username}}{{/if}}" title="Copy shareable link with recipe info">
+                    <button
+                        type="button"
+                        class="btn btn-secondary btn-sm recipe-copy-btn"
+                        data-action="copy-share"
+                        data-title="{{recipe.title}}"
+                        data-author="{{recipe.authorName}}"
+                        title="Copy shareable link with recipe info"
+                    >
                         🔗 Copy link
                     </button>
                     <span class="copy-hint-finger" title="Share this recipe!">👈</span>
@@ -85,7 +96,6 @@
     </header>
 
     {{#if recipe.hasImages}}
-        <!-- Recipe Photo Gallery -->
         <section class="recipe-gallery-card">
             <div class="recipe-hero-wrapper">
                 <img
@@ -113,13 +123,12 @@
         </section>
     {{/if}}
 
-    <!-- Content Grid: Ingredients & Instructions -->
     <div class="recipe-content-grid">
         <section class="ingredients-card">
             <h2>Ingredients</h2>
             <p class="form-hint">Check off items as you cook:</p>
             <ul class="ingredients-list">
-                {{#if recipe.ingredientsList}}
+                {{#if recipe.ingredientsList.length}}
                     {{#each recipe.ingredientsList}}
                         <li>
                             <label class="ingredient-item">
@@ -129,7 +138,7 @@
                         </li>
                     {{/each}}
                 {{else}}
-                    <div class="instructions-text">{{recipe.ingredients}}</div>
+                    <li class="instructions-text">{{recipe.ingredients}}</li>
                 {{/if}}
             </ul>
         </section>

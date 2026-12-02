@@ -1,49 +1,31 @@
 // middleware/activity.js
+// Tracks online members and anonymous guests in memory (3-minute sliding window)
+// and injects the live online counter and site announcement banner into templates.
+
 import { updateUserLastActive } from "../models/users.js";
 import { getSiteBanner } from "../models/banner.js";
 
-// Extracts clean real client IP from Cloudflare, reverse proxy, or socket
-export function getClientIp(req) {
-    let ip = req.headers["cf-connecting-ip"] || req.headers["x-forwarded-for"] || req.ip || req.socket?.remoteAddress || "127.0.0.1";
-    if (typeof ip === "string") {
-        if (ip.includes(",")) {
-            ip = ip.split(",")[0].trim();
-        }
-        if (ip.startsWith("::ffff:")) {
-            ip = ip.replace("::ffff:", "");
-        }
-        if (ip === "::1") {
-            ip = "127.0.0.1";
-        }
-    }
-    return ip;
-}
-
-export function simplifyDevice(ua = "") {
-    const lower = ua.toLowerCase();
-    if (lower.includes("iphone") || lower.includes("ipad")) return "Apple iOS";
-    if (lower.includes("android")) return "Android";
-    if (lower.includes("macintosh") || lower.includes("mac os")) return "macOS";
-    if (lower.includes("windows")) return "Windows PC";
-    if (lower.includes("linux")) return "Linux";
-    return "Web Browser";
-}
-
-// In-memory map of active visitor identifiers -> visitor metadata
+// In-memory map of active visitor keys ("user:<id>" or "guest:<ip>") -> metadata
 const activeVisitors = new Map();
+const MAX_ACTIVE_VISITORS = 5000;
 
-// Throttle database writes so we only update last_active_at in DB once per minute per user
+// Throttles DB writes so last_active_at updates at most once per minute per user
 const lastDbUpdateByUser = new Map();
 
-// Consider active if a request was made in the last 3 minutes
+// Visitors are counted as online if they made a request within the last 3 minutes
 const ACTIVE_WINDOW_MS = 3 * 60 * 1000;
 
-// Clean up expired visitors every minute
+// Periodically evict expired visitor and throttle entries every 60 seconds
 const cleanupInterval = setInterval(() => {
     const now = Date.now();
-    for (const [key, v] of activeVisitors.entries()) {
-        if ((now - v.lastSeen) > ACTIVE_WINDOW_MS) {
+    for (const [key, visitor] of activeVisitors.entries()) {
+        if ((now - visitor.lastSeen) > ACTIVE_WINDOW_MS) {
             activeVisitors.delete(key);
+        }
+    }
+    for (const [userId, lastTime] of lastDbUpdateByUser.entries()) {
+        if ((now - lastTime) > ACTIVE_WINDOW_MS) {
+            lastDbUpdateByUser.delete(userId);
         }
     }
 }, 60 * 1000);
@@ -52,11 +34,51 @@ if (cleanupInterval.unref) {
     cleanupInterval.unref();
 }
 
+// Converts a raw User-Agent header into a short, readable device/OS label
+function simplifyDevice(ua) {
+    const lower = ua.toLowerCase();
+    if (lower.includes("iphone") || lower.includes("ipad")) {
+        return "Apple iOS";
+    }
+    if (lower.includes("android")) {
+        return "Android";
+    }
+    if (lower.includes("macintosh") || lower.includes("mac os")) {
+        return "macOS";
+    }
+    if (lower.includes("windows")) {
+        return "Windows PC";
+    }
+    if (lower.includes("linux")) {
+        return "Linux";
+    }
+    return "Web Browser";
+}
+
+// Returns a normalized client IP using Express's trusted proxy setting ("trust proxy" = 1).
+// Never reads raw client headers directly, preventing IP spoofing and log injection.
+export function getClientIp(req) {
+    let ip = req.ip;
+    if (!ip && req.socket) {
+        ip = req.socket.remoteAddress;
+    }
+    if (!ip) {
+        return "127.0.0.1";
+    }
+    if (ip.startsWith("::ffff:")) {
+        ip = ip.slice(7);
+    }
+    if (ip === "::1") {
+        return "127.0.0.1";
+    }
+    return ip;
+}
+
 export function getOnlineCount() {
     const now = Date.now();
     let count = 0;
-    for (const v of activeVisitors.values()) {
-        if ((now - v.lastSeen) <= ACTIVE_WINDOW_MS) {
+    for (const visitor of activeVisitors.values()) {
+        if ((now - visitor.lastSeen) <= ACTIVE_WINDOW_MS) {
             count = count + 1;
         }
     }
@@ -69,9 +91,9 @@ export function getOnlineCount() {
 export function getActiveGuests() {
     const now = Date.now();
     const guests = [];
-    for (const v of activeVisitors.values()) {
-        if (v.type === "guest" && (now - v.lastSeen) <= ACTIVE_WINDOW_MS) {
-            const secondsAgo = Math.max(0, Math.round((now - v.lastSeen) / 1000));
+    for (const visitor of activeVisitors.values()) {
+        if (visitor.type === "guest" && (now - visitor.lastSeen) <= ACTIVE_WINDOW_MS) {
+            const secondsAgo = Math.max(0, Math.round((now - visitor.lastSeen) / 1000));
             let timeAgo = "Just now";
             if (secondsAgo >= 60) {
                 timeAgo = `${Math.floor(secondsAgo / 60)}m ago`;
@@ -80,10 +102,10 @@ export function getActiveGuests() {
             }
 
             guests.push({
-                ip: v.ip,
+                ip: visitor.ip,
                 lastSeen: timeAgo,
-                lastPath: v.lastPath || "/",
-                device: simplifyDevice(v.userAgent)
+                lastPath: visitor.lastPath || "/",
+                device: simplifyDevice(visitor.userAgent)
             });
         }
     }
@@ -97,20 +119,18 @@ export function removeActiveUser(userId) {
 }
 
 export async function trackActivity(req, res, next) {
-    // Skip internal polling and lightweight healthcheck endpoint immediately
-    if (
-        req.path === "/health" ||
-        req.path === "/api/online-count" ||
-        req.path === "/admin/api/logs" ||
-        req.path === "/admin/api/dashboard"
-    ) {
-        return next();
+    // Skip background polling and container healthcheck endpoints
+    switch (req.path) {
+        case "/health":
+        case "/api/online-count":
+        case "/admin/api/dashboard":
+            return next();
     }
 
     const userAgent = req.get("user-agent") || "";
     const uaLower = userAgent.toLowerCase();
 
-    // Check if request is from automated uptime monitors, bots, or CLI tools
+    // Ignore automated uptime monitors and CLI health probes
     const isUptimeBot = (
         userAgent.startsWith("curl/") ||
         uaLower.includes("healthcheck") ||
@@ -137,30 +157,31 @@ export async function trackActivity(req, res, next) {
                 lastPath: req.originalUrl || req.path
             });
 
-            // Remove anonymous guest entry for this IP so logged-in users aren't counted twice
+            // Remove any prior guest entry from the same IP to avoid double-counting
             activeVisitors.delete("guest:" + ip);
 
-            // Throttle database update to at most once per 60 seconds
-            let lastDbTime = lastDbUpdateByUser.get(req.user.id);
+            const lastDbTime = lastDbUpdateByUser.get(req.user.id);
             if (!lastDbTime || (now - lastDbTime) > 60 * 1000) {
                 lastDbUpdateByUser.set(req.user.id, now);
-                updateUserLastActive(req.user.id).catch(err => {
+                updateUserLastActive(req.user.id).catch((err) => {
                     console.error("Failed to update last_active_at for user:", req.user.id, err);
                 });
             }
         } else {
             const guestKey = "guest:" + ip;
-            activeVisitors.set(guestKey, {
-                type: "guest",
-                ip: ip,
-                lastSeen: now,
-                lastPath: req.originalUrl || req.path,
-                userAgent: userAgent
-            });
+            if (activeVisitors.has(guestKey) || activeVisitors.size < MAX_ACTIVE_VISITORS) {
+                activeVisitors.set(guestKey, {
+                    type: "guest",
+                    ip: ip,
+                    lastSeen: now,
+                    lastPath: req.originalUrl || req.path,
+                    userAgent: userAgent
+                });
+            }
         }
     }
 
-    // Make online count and site banner available to all Handlebars templates
+    // Provide the live online count and announcement banner to all Handlebars views
     res.locals.onlineCount = getOnlineCount();
     try {
         res.locals.siteBanner = await getSiteBanner();

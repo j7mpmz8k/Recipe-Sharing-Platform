@@ -1,4 +1,6 @@
-<link rel="stylesheet" href="/admin.css">
+<!-- views/admin/dashboard.hbs -->
+<!-- Admin Control Center: real-time metrics, member management, guest & traffic logs, banners, and invites. -->
+<link rel="stylesheet" href="/admin.css?v=1.8">
 <div class="recipes-container admin-container">
     <!-- Admin Header -->
     <div class="section-header admin-header">
@@ -39,11 +41,11 @@
                     Send this one-time password reset link to the user:
                 </label>
                 <div class="admin-input-row">
-                    <input 
-                        type="text" 
-                        id="resetLinkInput" 
-                        value="{{resetUrl}}" 
-                        readonly 
+                    <input
+                        type="text"
+                        id="resetLinkInput"
+                        value="{{resetUrl}}"
+                        readonly
                         class="admin-input-copyable"
                     >
                     <button type="button" class="btn btn-primary admin-copy-btn" data-copy-target="resetLinkInput" data-copied-text="Copied!">
@@ -65,11 +67,11 @@
                     Share this unique registration link with your invited guest:
                 </label>
                 <div class="admin-input-row">
-                    <input 
-                        type="text" 
-                        id="inviteLinkInput" 
-                        value="{{inviteUrl}}" 
-                        readonly 
+                    <input
+                        type="text"
+                        id="inviteLinkInput"
+                        value="{{inviteUrl}}"
+                        readonly
                         class="admin-input-copyable"
                     >
                     <button type="button" class="btn btn-primary admin-copy-btn" data-copy-target="inviteLinkInput" data-copied-text="Copied!">
@@ -83,7 +85,7 @@
         </div>
     {{/if}}
 
-<!-- Stat Metric Cards -->
+    <!-- Stat Metric Cards -->
     <div class="admin-metrics-grid">
         <div class="admin-metric-card">
             <div class="admin-metric-title">Registered Users</div>
@@ -91,17 +93,20 @@
         </div>
         <div class="admin-metric-card">
             <div class="admin-metric-title">Visitors Online</div>
-            <div class="admin-metric-value-green"><span class="admin-status-dot-green"></span><span id="stat-online-count">{{onlineCount}}</span>
+            <div class="admin-metric-value-green">
+                <span class="admin-status-dot-green"></span><span id="stat-online-count">{{onlineCount}}</span>
             </div>
         </div>
         <div class="admin-metric-card">
             <div class="admin-metric-title">Online Members</div>
-            <div class="admin-metric-value-blue"><span class="admin-metric-icon">👥</span><span id="stat-online-users">{{onlineUsersCount}}</span>
+            <div class="admin-metric-value-blue">
+                <span class="admin-metric-icon">👥</span><span id="stat-online-users">{{onlineUsersCount}}</span>
             </div>
         </div>
         <div class="admin-metric-card">
             <div class="admin-metric-title">Active Guests</div>
-            <div class="admin-metric-value-cyan"><span class="admin-metric-icon">🌐</span><span id="stat-active-guests">{{activeGuestsCount}}</span>
+            <div class="admin-metric-value-cyan">
+                <span class="admin-metric-icon">🌐</span><span id="stat-active-guests">{{activeGuestsCount}}</span>
             </div>
         </div>
         <div class="admin-metric-card">
@@ -144,7 +149,7 @@
                             </td>
                             <td>
                                 <a href="/users/{{this.id}}" class="admin-user-link">
-                                    {{#if this.firstName}}{{this.firstName}}{{#if this.lastName}} {{this.lastName}}{{/if}}{{else}}{{this.username}}{{/if}}
+                                    {{this.fullName}}
                                 </a>
                                 <span class="admin-user-username">
                                     (@{{this.username}})
@@ -154,7 +159,16 @@
                                         ADMIN
                                     </span>
                                 {{/if}}
-                                <button type="button" class="btn-text admin-btn-edit-user" data-action="open-edit-user" data-user-id="{{this.id}}" data-username="{{this.username}}" data-first-name="{{this.firstName}}" data-last-name="{{this.lastName}}" title="Edit member profile">
+                                <button
+                                    type="button"
+                                    class="btn-text admin-btn-edit-user"
+                                    data-action="open-edit-user"
+                                    data-user-id="{{this.id}}"
+                                    data-username="{{this.username}}"
+                                    data-first-name="{{this.firstName}}"
+                                    data-last-name="{{this.lastName}}"
+                                    title="Edit member profile"
+                                >
                                     ✏️ Edit
                                 </button>
                             </td>
@@ -183,18 +197,28 @@
                                     {{#if this.isAdmin}}
                                         <span class="admin-user-protected">Protected</span>
                                     {{else}}
+                                        <form action="/admin/users/{{this.id}}/toggle-block" method="POST" class="admin-inline-form">
+                                            {{#if this.isBlocked}}
+                                                <button type="submit" class="btn admin-btn-unblock-user" data-confirm="Restore account access for {{this.username}}?">
+                                                    ✅ Unblock
+                                                </button>
+                                            {{else}}
+                                                <button type="submit" class="btn admin-btn-suspend-user" data-confirm="Suspend {{this.username}}? Their active sessions will be signed out immediately.">
+                                                    🚫 Suspend
+                                                </button>
+                                            {{/if}}
+                                        </form>
                                         <form action="/admin/users/{{this.id}}/delete" method="POST" class="admin-inline-form">
                                             <button type="submit" class="btn admin-btn-delete-user" data-confirm="WARNING: Are you sure you want to permanently delete user {{this.username}} and all their recipes? This cannot be undone.">
                                                 🗑️ Delete
                                             </button>
                                         </form>
+                                        <form action="/admin/users/{{this.id}}/reset-password" method="POST" class="admin-inline-form">
+                                            <button type="submit" class="btn btn-secondary admin-btn-sm" data-confirm="Generate a temporary password reset link for {{this.username}}?">
+                                                🔑 Reset Password
+                                            </button>
+                                        </form>
                                     {{/if}}
-
-                                    <form action="/admin/users/{{this.id}}/reset-password" method="POST" class="admin-inline-form">
-                                        <button type="submit" class="btn btn-secondary admin-btn-sm" data-confirm="Generate a temporary password reset link for {{this.username}}?">
-                                            🔑 Reset Password
-                                        </button>
-                                    </form>
                                 </div>
                             </td>
                         </tr>
@@ -204,7 +228,7 @@
         </div>
     </div>
 
-    <!-- Section: Active Guest Visitors -->
+    <!-- Section 2: Active Guest Visitors (Always keep table wrapper in DOM so 10s poller can reveal it) -->
     <div class="admin-card">
         <div class="admin-card-header">
             <h2 class="admin-card-title">
@@ -218,45 +242,34 @@
             Real-time anonymous visitors tracked by IP address. Logged-in users are automatically excluded to avoid double-counting.
         </p>
 
-        {{#if activeGuests.length}}
-            <div class="admin-table-wrapper">
-                <table class="admin-table">
-                    <thead>
+        <div id="guests-table-wrapper" class="admin-table-wrapper {{#unless activeGuests.length}}hidden{{/unless}}">
+            <table class="admin-table">
+                <thead>
+                    <tr>
+                        <th>IP Address</th>
+                        <th>Last Active</th>
+                        <th>Current / Last Page</th>
+                        <th>Device / OS</th>
+                    </tr>
+                </thead>
+                <tbody id="guests-table-body">
+                    {{#each activeGuests}}
                         <tr>
-                            <th>IP Address</th>
-                            <th>Last Active</th>
-                            <th>Current / Last Page</th>
-                            <th>Device / OS</th>
+                            <td class="admin-guest-ip">{{this.ip}}</td>
+                            <td class="admin-guest-active">● {{this.lastSeen}}</td>
+                            <td class="admin-guest-path">{{this.lastPath}}</td>
+                            <td class="text-muted">{{this.device}}</td>
                         </tr>
-                    </thead>
-                    <tbody id="guests-table-body">
-                        {{#each activeGuests}}
-                            <tr>
-                                <td class="admin-guest-ip">
-                                    {{this.ip}}
-                                </td>
-                                <td class="admin-guest-active">
-                                    ● {{this.lastSeen}}
-                                </td>
-                                <td class="admin-guest-path">
-                                    {{this.lastPath}}
-                                </td>
-                                <td class="text-muted">
-                                    {{this.device}}
-                                </td>
-                            </tr>
-                        {{/each}}
-                    </tbody>
-                </table>
-            </div>
-        {{else}}
-            <p class="admin-hint-text">
-                No anonymous guest visitors active in the last 3 minutes.
-            </p>
-        {{/if}}
+                    {{/each}}
+                </tbody>
+            </table>
+        </div>
+        <p id="guests-empty-notice" class="admin-hint-text {{#if activeGuests.length}}hidden{{/if}}">
+            No anonymous guest visitors active in the last 3 minutes.
+        </p>
     </div>
 
-    <!-- Section: Live Traffic & Request Logs -->
+    <!-- Section 3: Live Traffic & Request Logs -->
     <div id="live-logs" class="admin-card">
         <div class="admin-card-header">
             <h2 class="admin-card-title">
@@ -292,17 +305,11 @@
                     {{#if recentLogs.length}}
                         {{#each recentLogs}}
                             <tr class="admin-logs-row">
-                                <td class="admin-logs-cell text-muted">
-                                    {{this.time}}
-                                </td>
-                                <td class="admin-logs-cell admin-guest-ip">
-                                    {{this.ip}}
-                                </td>
+                                <td class="admin-logs-cell text-muted">{{this.time}}</td>
+                                <td class="admin-logs-cell admin-guest-ip">{{this.ip}}</td>
                                 <td class="admin-logs-cell">
                                     {{#if this.isUser}}
-                                        <span class="admin-logs-user-badge">
-                                            {{this.user}}
-                                        </span>
+                                        <span class="admin-logs-user-badge">{{this.user}}</span>
                                     {{else}}
                                         <span class="text-muted">guest</span>
                                     {{/if}}
@@ -312,17 +319,13 @@
                                         {{this.method}}
                                     </span>
                                 </td>
-                                <td class="admin-logs-path-cell">
-                                    {{this.path}}
-                                </td>
+                                <td class="admin-logs-path-cell">{{this.path}}</td>
                                 <td class="admin-logs-cell">
                                     <span title="{{this.statusHint}}" class="admin-logs-status-pill {{#if this.isSuccess}}status-badge-active{{/if}}{{#if this.isRedirect}}status-badge-used{{/if}}{{#if this.isClientError}}status-badge-admin{{/if}}{{#if this.isServerError}}status-badge-suspended{{/if}}">
                                         {{this.status}}
                                     </span>
                                 </td>
-                                <td class="admin-logs-cell admin-table-right text-muted">
-                                    {{this.duration}}
-                                </td>
+                                <td class="admin-logs-cell admin-table-right text-muted">{{this.duration}}</td>
                             </tr>
                         {{/each}}
                     {{else}}
@@ -337,20 +340,16 @@
         </div>
     </div>
 
-    <!-- Section: Site-Wide Announcement Banner -->
+    <!-- Section 4: Site-Wide Announcement Banner -->
     <div class="admin-card">
         <div class="admin-card-header">
             <h2 class="admin-card-title">
                 <span>📢</span> Site-Wide Announcement Banner
             </h2>
             {{#if banner.isActive}}
-                <span class="admin-badge-banner-live">
-                    ● LIVE ON SITE
-                </span>
+                <span class="admin-badge-banner-live">● LIVE ON SITE</span>
             {{else}}
-                <span class="admin-badge-banner-inactive">
-                    ○ INACTIVE
-                </span>
+                <span class="admin-badge-banner-inactive">○ INACTIVE</span>
             {{/if}}
         </div>
         <p class="admin-card-desc">
@@ -375,11 +374,11 @@
                 <label for="bannerMessage" class="admin-field-label-bold">
                     Banner Message
                 </label>
-                <input 
-                    type="text" 
-                    id="bannerMessage" 
-                    name="message" 
-                    value="{{banner.message}}" 
+                <input
+                    type="text"
+                    id="bannerMessage"
+                    name="message"
+                    value="{{banner.message}}"
                     placeholder="e.g. Site shutdown in 1 hour for scheduled maintenance"
                     required
                     class="admin-input-standard"
@@ -400,11 +399,11 @@
                 </div>
 
                 <div class="admin-banner-checkbox-row">
-                    <input 
-                        type="checkbox" 
-                        id="is_active" 
-                        name="is_active" 
-                        {{#if banner.isActive}}checked{{/if}} 
+                    <input
+                        type="checkbox"
+                        id="is_active"
+                        name="is_active"
+                        {{#if banner.isActive}}checked{{/if}}
                         class="admin-checkbox-lg"
                     >
                     <label for="is_active" class="cursor-pointer">
@@ -414,22 +413,22 @@
             </div>
 
             <div class="admin-form-row">
-                <button type="submit" class="btn btn-primary" class="admin-btn-action">
+                <button type="submit" class="btn btn-primary admin-btn-action">
                     💾 Save &amp; Publish Banner
                 </button>
             </div>
         </form>
 
         {{#if banner.isActive}}
-            <form action="/admin/banner/disable" method="POST" class="mt-2">
-                <button type="submit" class="btn btn-secondary" class="admin-btn-sm">
+            <form action="/admin/banner/disable" method="POST" class="admin-banner-disable-form">
+                <button type="submit" class="btn btn-secondary admin-btn-sm">
                     Disable Banner
                 </button>
             </form>
         {{/if}}
     </div>
 
-    <!-- Section 2: Account Invitations Form & Table -->
+    <!-- Section 5: Account Invitations Form & Table -->
     <div id="invites" class="admin-card">
         <h2 class="admin-card-title">
             <span>✉️</span> Issue Account Invitation
@@ -439,24 +438,24 @@
         </p>
 
         <!-- Dynamic inline toast alert for AJAX link generation -->
-        <div id="invite-ajax-alert" class="admin-alert-spaced"></div>
+        <div id="invite-ajax-alert" class="admin-alert-spaced hidden"></div>
 
         <form id="createInviteForm" action="/admin/invites" method="POST" class="admin-form-row admin-alert-spaced">
-            <input 
-                type="text" 
+            <input
+                type="text"
                 id="inviteNameInput"
-                name="name" 
-                placeholder="Optional name / reference note (e.g. Mom, Dave, Book Club)" 
+                name="name"
+                placeholder="Optional name / reference note (e.g. Mom, Dave, Book Club)"
                 class="admin-input-flex"
             >
-            <button type="submit" id="generateInviteBtn" class="btn btn-primary" class="admin-btn-action">
+            <button type="submit" id="generateInviteBtn" class="btn btn-primary admin-btn-action">
                 ➕ Generate Invite Link
             </button>
         </form>
 
         <div id="invites-table-wrapper" class="{{#unless invites.length}}hidden{{/unless}}">
             <h3 class="admin-field-label-bold">Invitations</h3>
-            <div class="invites-scroll-container" class="admin-table-wrapper">
+            <div class="invites-scroll-container admin-table-wrapper">
                 <table class="invites-table admin-table">
                     <thead>
                         <tr>
@@ -471,11 +470,9 @@
                     <tbody id="invites-table-body">
                         {{#each invites}}
                             <tr id="invite-row-{{this.id}}">
-                                <td><strong>
-                                    {{this.name}}
-                                </td>
+                                <td><strong>{{this.name}}</strong></td>
                                 <td>
-                                    <span class="status-badge {{#if this.isActive}}status-badge-active{{/if}}{{#if this.isAccepted}}status-badge-used{{/if}}{{#if this.isUsed}}status-badge-used{{/if}}{{#if this.isExpired}}status-badge-expired{{/if}}">
+                                    <span class="status-badge {{#if this.isActive}}status-badge-active{{/if}}{{#if this.isAccepted}}status-badge-used{{/if}}{{#if this.isExpired}}status-badge-expired{{/if}}">
                                         {{this.status}}
                                     </span>
                                 </td>
@@ -494,11 +491,23 @@
                                 <td class="admin-table-right">
                                     <div class="admin-table-actions">
                                         {{#if this.isUsable}}
-                                            <button type="button" class="btn btn-secondary admin-btn-sm" data-action="copy-invite" data-url="{{@root.baseUrl}}/register?token={{this.token}}" title="Copy registration link">
+                                            <button
+                                                type="button"
+                                                class="btn btn-secondary admin-btn-sm"
+                                                data-copy-text="{{@root.baseUrl}}/register?token={{this.token}}"
+                                                data-copied-text="Copied!"
+                                                title="Copy registration link"
+                                            >
                                                 📋 Copy
                                             </button>
                                         {{/if}}
-                                        <button type="button" class="btn-text admin-btn-delete-text" title="Delete this invite" data-action="delete-invite" data-invite-id="{{this.id}}">
+                                        <button
+                                            type="button"
+                                            class="btn-text admin-btn-delete-text"
+                                            title="Delete this invite"
+                                            data-action="delete-invite"
+                                            data-invite-id="{{this.id}}"
+                                        >
                                             🗑️ Delete
                                         </button>
                                     </div>
@@ -514,7 +523,7 @@
         </p>
     </div>
 
-    <!-- Section 3: Password Resets History -->
+    <!-- Section 6: Password Resets History -->
     {{#if passwordResets.length}}
         <div class="admin-card">
             <h2 class="admin-card-title">
@@ -539,10 +548,10 @@
                     <tbody>
                         {{#each passwordResets}}
                             <tr>
-                                <td><strong>{{this.username}}</td>
+                                <td><strong>{{this.username}}</strong></td>
                                 <td>{{this.email}}</td>
                                 <td>
-                                    <span class="status-badge {{#if this.isActive}}status-badge-active{{/if}}{{#if this.isAccepted}}status-badge-used{{/if}}{{#if this.isUsed}}status-badge-used{{/if}}{{#if this.isExpired}}status-badge-expired{{/if}}">
+                                    <span class="status-badge {{#if this.isActive}}status-badge-active{{/if}}{{#if this.isUsed}}status-badge-used{{/if}}{{#if this.isExpired}}status-badge-expired{{/if}}">
                                         {{this.status}}
                                     </span>
                                 </td>
@@ -550,7 +559,7 @@
                                 <td class="text-muted">{{this.expiresAt}}</td>
                                 <td class="admin-table-right">
                                     {{#if this.isUsable}}
-                                        <a href="/reset-password?token={{this.token}}" class="btn-text" target="_blank">Reset Form ↗</a>
+                                        <a href="/reset-password?token={{this.token}}" class="btn-text" target="_blank" rel="noopener noreferrer">Reset Form ↗</a>
                                     {{else}}
                                         <span class="text-muted">-</span>
                                     {{/if}}
@@ -568,16 +577,16 @@
         <div class="admin-modal-card">
             <div class="admin-modal-header">
                 <h3 id="editUserModalTitle" class="admin-modal-title">Edit Member Profile</h3>
-                <button type="button" class="admin-modal-close" data-action="close-modal">&times;</button>
+                <button type="button" class="admin-modal-close" data-action="close-modal" aria-label="Close modal">&times;</button>
             </div>
             <form id="editUserForm" method="POST" action="">
-                <div class="admin-form-row">
-                    <div class="flex-1">
+                <div class="admin-form-row admin-modal-fields-row">
+                    <div class="admin-modal-field">
                         <label for="edit_first_name" class="admin-field-label-bold">First Name</label>
                         <input type="text" id="edit_first_name" name="first_name" required class="admin-input-standard">
                     </div>
-                    <div class="flex-1">
-                        <label for="edit_last_name" class="admin-field-label-bold">Last Name <small class="text-muted font-normal">(optional)</small></label>
+                    <div class="admin-modal-field">
+                        <label for="edit_last_name" class="admin-field-label-bold">Last Name <small class="text-muted">(optional)</small></label>
                         <input type="text" id="edit_last_name" name="last_name" class="admin-input-standard">
                     </div>
                 </div>
@@ -588,11 +597,11 @@
                 </div>
                 <div class="admin-modal-footer">
                     <button type="button" class="btn btn-secondary" data-action="close-modal">Cancel</button>
-                    <button type="submit" class="btn btn-primary" class="admin-btn-action">Save Changes</button>
+                    <button type="submit" class="btn btn-primary admin-btn-action">Save Changes</button>
                 </div>
             </form>
         </div>
     </div>
 
-    <script src="/js/admin-dashboard.js" defer></script>
+    <script src="/js/admin-dashboard.js?v=1.7" defer></script>
 </div>

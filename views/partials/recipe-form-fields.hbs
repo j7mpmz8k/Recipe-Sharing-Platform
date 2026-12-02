@@ -1,0 +1,98 @@
+{{!-- views/partials/recipe-form-fields.hbs --}}
+{{!-- Shared recipe text & metadata inputs used by both Create Recipe (new.hbs) and Edit Recipe (edit.hbs). --}}
+{{!-- Expected props: formValues, recipeCategories --}}
+<div class="recipe-title-category-row">
+    <div class="form-group recipe-form-group-flex">
+        <label for="title">Recipe Title *</label>
+        <input
+            type="text"
+            id="title"
+            name="title"
+            required
+            placeholder="e.g. Grandma's Classic Lasagna"
+            value="{{formValues.title}}"
+        >
+    </div>
+
+    <div class="form-group recipe-form-group-fixed">
+        <label for="category">Category</label>
+        <select id="category" name="category">
+            {{#each recipeCategories}}
+                <option value="{{this.value}}" {{#if (eq ../formValues.category this.value)}}selected{{/if}}>
+                    {{this.label}}
+                </option>
+            {{/each}}
+        </select>
+    </div>
+</div>
+
+<div class="form-group">
+    <label for="description">Short Description</label>
+    <textarea
+        id="description"
+        name="description"
+        rows="2"
+        placeholder="Brief overview of the dish..."
+    >{{formValues.description}}</textarea>
+</div>
+
+<div class="recipe-meta-ingredients-row">
+    <div class="recipe-meta-column">
+        <div class="form-group">
+            <label for="prep_time">Prep (mins)</label>
+            <input
+                type="number"
+                id="prep_time"
+                name="prep_time"
+                min="0"
+                placeholder="15"
+                value="{{#if formValues.prepTime}}{{formValues.prepTime}}{{/if}}"
+            >
+        </div>
+        <div class="form-group">
+            <label for="cook_time">Cook (mins)</label>
+            <input
+                type="number"
+                id="cook_time"
+                name="cook_time"
+                min="0"
+                placeholder="30"
+                value="{{#if formValues.cookTime}}{{formValues.cookTime}}{{/if}}"
+            >
+        </div>
+        <div class="form-group">
+            <label for="servings">Servings</label>
+            <input
+                type="number"
+                id="servings"
+                name="servings"
+                min="0"
+                placeholder="4"
+                value="{{#if formValues.servings}}{{formValues.servings}}{{/if}}"
+            >
+        </div>
+    </div>
+
+    <div class="form-group recipe-ingredients-column">
+        <label for="ingredients">Ingredients *</label>
+        <span class="form-hint">Enter each ingredient on a new line</span>
+        <textarea
+            id="ingredients"
+            name="ingredients"
+            required
+            placeholder="2 cups flour&#10;1 tsp salt&#10;3 eggs"
+        >{{formValues.ingredients}}</textarea>
+    </div>
+</div>
+
+<div class="form-group">
+    <label for="instructions">Instructions *</label>
+    <span class="form-hint">Step-by-step cooking instructions</span>
+    <textarea
+        id="instructions"
+        name="instructions"
+        rows="8"
+        required
+        placeholder="1. Preheat the oven to 375°F...&#10;2. Mix dry ingredients..."
+    >{{formValues.instructions}}</textarea>
+</div>

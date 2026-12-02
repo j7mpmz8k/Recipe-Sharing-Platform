@@ -33,7 +33,7 @@ export async function findValidInvite(token) {
     return null;
 }
 
-export async function markInviteUsed(token, userId = null) {
+export async function markInviteUsed(token, userId) {
     await query(`
         UPDATE invites
         SET used = TRUE, used_by = $2, accepted_at = NOW()

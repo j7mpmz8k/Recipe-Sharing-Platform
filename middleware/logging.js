@@ -1,4 +1,7 @@
 // middleware/logging.js
+// Records a 1,000-entry in-memory circular buffer of HTTP requests for the Admin Dashboard
+// and prints concise request lines to standard output.
+
 import { getClientIp } from "./activity.js";
 
 const MAX_LOGS = 1000;
@@ -24,13 +27,25 @@ const STATUS_DESCRIPTIONS = {
     504: "504 Gateway Timeout - Upstream server timed out"
 };
 
-export function getStatusHint(code, defaultMsg) {
-    if (STATUS_DESCRIPTIONS[code]) return STATUS_DESCRIPTIONS[code];
-    if (defaultMsg) return `${code} ${defaultMsg}`;
-    if (code >= 500) return `${code} Server Error`;
-    if (code >= 400) return `${code} Client Error`;
-    if (code >= 300) return `${code} Redirect`;
-    if (code >= 200) return `${code} Success`;
+function getStatusHint(code, defaultMsg) {
+    if (STATUS_DESCRIPTIONS[code]) {
+        return STATUS_DESCRIPTIONS[code];
+    }
+    if (defaultMsg) {
+        return `${code} ${defaultMsg}`;
+    }
+    if (code >= 500) {
+        return `${code} Server Error`;
+    }
+    if (code >= 400) {
+        return `${code} Client Error`;
+    }
+    if (code >= 300) {
+        return `${code} Redirect`;
+    }
+    if (code >= 200) {
+        return `${code} Success`;
+    }
     return `${code} Status Code`;
 }
 
@@ -39,15 +54,16 @@ export function getRecentLogs() {
 }
 
 export function loggingMiddleware(req, res, next) {
+    switch (req.path) {
+        case "/health":
+        case "/api/online-count":
+        case "/admin/api/dashboard":
+            return next();
+    }
+
     const userAgent = req.get("user-agent") || "";
     const uaLower = userAgent.toLowerCase();
-
-    // Skip automated background health checks, bot monitors, and polling requests to keep logs clean
     if (
-        req.path === "/health" ||
-        req.path === "/api/online-count" ||
-        req.path === "/admin/api/logs" ||
-        req.path === "/admin/api/dashboard" ||
         uaLower.includes("healthcheck") ||
         uaLower.includes("uptimerobot") ||
         uaLower.includes("pingdom") ||
@@ -63,13 +79,13 @@ export function loggingMiddleware(req, res, next) {
 
     res.on("finish", () => {
         const ip = getClientIp(req);
-        const userTag = req.user?.username ? `@${req.user.username}` : "guest";
+        const hasUsername = Boolean(req.user && req.user.username);
+        const userTag = hasUsername ? `@${req.user.username}` : "guest";
         const duration = Date.now() - start;
+        const requestPath = req.originalUrl || req.path;
 
-        // Terminal console output
-        console.log(`[${timestamp}] [${ip}] [${userTag}] ${req.method} ${req.originalUrl || req.path} ${res.statusCode} (${duration}ms)`);
+        console.log(`[${timestamp}] [${ip}] [${userTag}] ${req.method} ${requestPath} ${res.statusCode} (${duration}ms)`);
 
-        // In-memory UI buffer
         const timeFormatted = new Date().toLocaleTimeString("en-US", {
             hour: "2-digit",
             minute: "2-digit",
@@ -81,10 +97,10 @@ export function loggingMiddleware(req, res, next) {
             id: Date.now() + Math.random(),
             time: timeFormatted,
             ip: ip,
-            user: req.user?.username ? `@${req.user.username}` : "guest",
-            isUser: !!req.user,
+            user: userTag,
+            isUser: Boolean(req.user),
             method: req.method,
-            path: req.originalUrl || req.path,
+            path: requestPath,
             status: res.statusCode,
             statusHint: getStatusHint(res.statusCode, res.statusMessage),
             duration: `${duration}ms`,

@@ -1,4 +1,6 @@
 // middleware/upload.js
+// Validates, resizes, and converts uploaded recipe photos to WebP using Multer and Sharp.
+
 import multer from "multer";
 import sharp from "sharp";
 import crypto from "crypto";
@@ -9,13 +11,13 @@ import { fileURLToPath } from "url";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Keep Sharp memory footprint predictable inside the 512MB app container
+// Keep Sharp memory usage predictable inside the 512 MB production container
 sharp.cache(false);
 sharp.concurrency(1);
 
 export const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(__dirname, "..", "uploads");
 export const MAX_IMAGES_PER_RECIPE = 5;
-export const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB per file
+const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB per file
 const MAX_ANIMATED_FRAMES = 150;
 const MAX_INPUT_PIXELS = 40_000_000;
 
@@ -64,10 +66,12 @@ export async function ensureUploadDir() {
     await fs.mkdir(UPLOAD_DIR, { recursive: true });
 }
 
-// Process and save uploaded images one at a time to keep RAM usage flat.
-// Animated GIFs/WebPs are preserved as animated WebP (full size) with a static thumbnail.
-export async function processAndSaveImages(files = []) {
-    if (!files || files.length === 0) return [];
+// Processes uploaded photos sequentially so container RAM stays flat.
+// Animated GIFs/WebPs stay animated at full view with a static 16:10 card thumbnail.
+export async function processAndSaveImages(files) {
+    if (!files || files.length === 0) {
+        return [];
+    }
     await ensureUploadDir();
 
     const saved = [];
@@ -105,7 +109,6 @@ export async function processAndSaveImages(files = []) {
                     .toFile(fullPath);
             }
 
-            // Card thumbnail is always a crisp static 16:10 image (first frame for GIFs)
             await sharp(file.buffer, {
                 animated: false,
                 limitInputPixels: MAX_INPUT_PIXELS
@@ -115,27 +118,30 @@ export async function processAndSaveImages(files = []) {
                 .webp({ quality: 75 })
                 .toFile(thumbPath);
 
-            saved.push({ filename, thumbFilename });
+            saved.push({ filename: filename, thumbFilename: thumbFilename });
         }
         return saved;
     } catch (err) {
-        // Roll back any files written earlier in this batch if a later image fails
         await deleteImageFiles(saved);
         throw err;
     }
 }
 
-export async function deleteImageFiles(images = []) {
-    if (!images || images.length === 0) return;
+export async function deleteImageFiles(images) {
+    if (!images || images.length === 0) {
+        return;
+    }
     for (const img of images) {
-        const names = [img.filename, img.thumbFilename || img.thumb_filename].filter(Boolean);
-        for (const name of names) {
-            const safeName = path.basename(name);
-            try {
-                await fs.unlink(path.join(UPLOAD_DIR, safeName));
-            } catch (err) {
-                if (err.code !== "ENOENT") {
-                    console.error(`Failed to delete image file ${safeName}:`, err);
+        const candidates = [img.filename, img.thumbFilename || img.thumb_filename];
+        for (const name of candidates) {
+            if (name) {
+                const safeName = path.basename(name);
+                try {
+                    await fs.unlink(path.join(UPLOAD_DIR, safeName));
+                } catch (err) {
+                    if (err.code !== "ENOENT") {
+                        console.error(`Failed to delete image file ${safeName}:`, err);
+                    }
                 }
             }
         }
